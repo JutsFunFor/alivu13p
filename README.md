@@ -1,17 +1,10 @@
-# alivu13p
+# ALIVU13P accelerator board support
 
-Board support for the **ALIVU13P** — ex-datacenter accelerator card built
-around the AMD/Xilinx Virtex UltraScale+ **XCVU13P** (`xcvu13p-fhgb2104-2L-e`).
+I brought up this second-hand **Virtex UltraScale+ XCVU13P** card one interface at a time. The repository pairs the Vivado designs with Linux host tests and a dated record of what worked on the bench.
 
-The card is available second-hand, and undocumented. This repository
-brings it up on a current toolchain and keeps an honest record of which interfaces have
-actually been proven to work, with the evidence attached.
+[Interface status](STATUS.md) · [DDR4 and PCIe validation](docs/validation-2026-09-17.md) · [PCIe bring-up guide](docs/pcie-bringup.md)
 
-![](board.png)
-
-
-**Start at [STATUS.md](STATUS.md).** Every interface, its state, what was observed, and
-when.
+![ALIVU13P accelerator card with its PCIe edge connector and two QSFP28 cages](board.png)
 
 ## What the board has
 
@@ -62,9 +55,7 @@ Each has its own README explaining what it tests and how to read the result. See
 
 ## Prebuilt bitstreams
 
-Every design's `.bit` is published on the [releases
-page](https://github.com/JutsFunFor/alivu13p/releases), so the board can be tried without
-installing Vivado. Each release's notes are generated from the artifacts themselves --
+Check the [releases page](https://github.com/JutsFunFor/alivu13p/releases) for available bitstreams. You can also build each design from source. Each release's notes are generated from the artifacts themselves --
 top module, exact part, build time and tool version read out of the bitstream header,
 timing numbers from that build's report -- and `SHA256SUMS` covers every file.
 
