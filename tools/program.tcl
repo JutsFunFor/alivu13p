@@ -50,6 +50,12 @@ proc slr_done {dev} {
     return [list [expr {$seen > 0}] $seen]
 }
 
+# Pause tools/thermal_watch.tcl while this script holds the JTAG target; removed on any exit.
+set thermal_pause /tmp/alivu13p-thermal.pause
+close [open $thermal_pause w]
+rename exit _exit
+proc exit {args} { file delete -force $::thermal_pause; _exit {*}$args }
+
 open_hw_manager
 connect_hw_server -quiet
 if {[catch {open_hw_target $target} err]} {
@@ -87,3 +93,4 @@ if {!$ok} {
 }
 puts "PROGRAMMED OK"
 close_hw_target
+exit 0

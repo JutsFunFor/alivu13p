@@ -1,0 +1,883 @@
+diff --git a/cmake/FindCoyoteHW.cmake b/cmake/FindCoyoteHW.cmake
+index 8f97c9d..64091e2 100644
+--- a/cmake/FindCoyoteHW.cmake
++++ b/cmake/FindCoyoteHW.cmake
+@@ -37,7 +37,7 @@ file(MAKE_DIRECTORY ${IPREPO_DIR})
+ ############################################
+ ##            USER CONFIGURATION          ##
+ ############################################
+-# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80
++# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80, ALIVU13P
+ set(FDEV_NAME "0" CACHE STRING "Target FPGA device")
+ 
+ ##
+@@ -438,6 +438,25 @@ macro(validation_checks_hw)
+             set(N_STRIPE_CHAN ${N_DDR_CHAN})
+             set(MEM_OFFSET 0)
+         
++        # alivu13p: ALIVU13P card (XCVU13P, the U250 die in another package), 4 DDR4 channels of 4 GiB each
++        elseif(FDEV_NAME STREQUAL "alivu13p")
++            # Platform details
++            set(FPGA_ARCH "ultrascale_plus")
++            set(FPGA_PART xcvu13p-fhgb2104-2L-e CACHE STRING "FPGA Part" FORCE)
++
++            # DDR configuration (DDR_SIZE is per channel)
++            set(DDR_SIZE 32)
++            set(N_DDR_CHAN 4)
++
++            # No HBM
++            set(HCLK_F 1)
++            set(HBM_SIZE 0)
++
++            # Striping
++            set(MC_SIZE ${DDR_SIZE})
++            set(N_STRIPE_CHAN ${N_DDR_CHAN})
++            set(MEM_OFFSET 0)
++
+         # u280
+         elseif(FDEV_NAME STREQUAL "u280")
+             # Platform details
+@@ -495,7 +514,7 @@ macro(validation_checks_hw)
+         ## ! u280 has both DDR and HBM, HBM enabled by default; if DDR is required add u280 in DDR_DEV and remove it from HBM_DEV
+         ## ! v80 has both DDR and HBM, HBM is enabled by default and supported; DDR not supported yet
+         ##
+-        set(DDR_DEV "u200" "u250")
++        set(DDR_DEV "u200" "u250" "alivu13p")
+         set(HBM_DEV "u55c" "u280" "v80")
+ 
+         list(FIND DDR_DEV ${FDEV_NAME} TMP_DEV)
+diff --git a/driver/Makefile b/driver/Makefile
+index 8010d5a..239bc16 100644
+--- a/driver/Makefile
++++ b/driver/Makefile
+@@ -57,6 +57,9 @@ coyote_driver-objs += src/vfpga/vfpga_uisr.o
+ KERNELDIR ?= /lib/modules/$(shell uname -r)/build
+ 
+ BUILD_DIR := $(shell pwd)/build
++ifdef N_LARGE_CHUNKS
++ccflags-y += -DN_LARGE_CHUNKS=$(N_LARGE_CHUNKS)UL
++endif
+ ccflags-y += -std=gnu11 -Wno-declaration-after-statement -I$(src)/include -I$(src)/include/reconfig -I$(src)/include/vfpga -I$(src)/include/platform
+ 
+ # To avoid polluting the source files with a bunch of build (*.o, *.mod etc.) files, the source files are temporarily copied to the build folder for compilation
+diff --git a/driver/include/coyote_defs.h b/driver/include/coyote_defs.h
+index a46d17a..84dbcff 100644
+--- a/driver/include/coyote_defs.h
++++ b/driver/include/coyote_defs.h
+@@ -344,7 +344,12 @@ extern bool en_hmm;
+     #define MEM_BLOCK_SIZE 0    // doesn't matter; effectively unused in this case but needed to compile
+     #define MEM_START (256UL * 1024UL * 1024UL)
+     #define N_SMALL_CHUNKS (1024UL * 1024UL)
++    // Overridable at build time (make N_LARGE_CHUNKS=...): cards with more than 8.25 GB of
++    // memory reach the rest only through huge pages, e.g. 3080192 = (16 - 4.25) GB / 4 KB
++    // for the 16 GB of DDR4 on the ALIVU13P.
++    #ifndef N_LARGE_CHUNKS
+     #define N_LARGE_CHUNKS (1024UL * 1024UL)
++    #endif
+ #endif
+ 
+ // On Versal devices, users have fine-grained control over the HBM bank 
+diff --git a/examples/10_app_reconfiguration/hw/CMakeLists.txt b/examples/10_app_reconfiguration/hw/CMakeLists.txt
+index 41ce48e..e32d0c5 100644
+--- a/examples/10_app_reconfiguration/hw/CMakeLists.txt
++++ b/examples/10_app_reconfiguration/hw/CMakeLists.txt
+@@ -42,8 +42,10 @@ set(N_CONFIG 2)
+ set(N_REGIONS 1)
+ 
+ # Target platform u55c
+-set(FDEV_NAME "u55c")
+-set(FPLAN_PATH "${CMAKE_SOURCE_DIR}/floorplans/example_fplan_u55c.xdc")
++if(FDEV_NAME STREQUAL "0")
++    set(FDEV_NAME "u55c" CACHE STRING "Target FPGA device" FORCE)
++endif()
++set(FPLAN_PATH "${CMAKE_SOURCE_DIR}/floorplans/example_fplan_${FDEV_NAME}.xdc")
+ 
+ # Target platform v80 
+ # set(FDEV_NAME "v80")
+diff --git a/examples/10_app_reconfiguration/hw/floorplans/example_fplan_alivu13p.xdc b/examples/10_app_reconfiguration/hw/floorplans/example_fplan_alivu13p.xdc
+new file mode 100644
+index 0000000..94a9972
+--- /dev/null
++++ b/examples/10_app_reconfiguration/hw/floorplans/example_fplan_alivu13p.xdc
+@@ -0,0 +1,9 @@
++# Example vFPGA floorplan for the ALIVU13P (XCVU13P).
++# The region is the left half of SLR2, inside the shell pblock (alivu13p_static_floorplan.xdc)
++# and clear of the static layer, which sits in clock regions X6-X7, Y3-Y8.
++
++create_pblock pblock_inst_user_wrapper_0
++add_cells_to_pblock [get_pblocks pblock_inst_user_wrapper_0] [get_cells -quiet [list inst_shell/inst_dynamic/inst_user_wrapper_0]]
++resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {CLOCKREGION_X0Y9:CLOCKREGION_X3Y11}
++set_property SNAPPING_MODE ON [get_pblocks pblock_inst_user_wrapper_0]
++set_property IS_SOFT FALSE [get_pblocks pblock_inst_user_wrapper_0]
+diff --git a/hw/bd/ultrascale_plus/cr_ddr.tcl b/hw/bd/ultrascale_plus/cr_ddr.tcl
+index af1d0b5..1b3960b 100644
+--- a/hw/bd/ultrascale_plus/cr_ddr.tcl
++++ b/hw/bd/ultrascale_plus/cr_ddr.tcl
+@@ -293,6 +293,47 @@ if {$cnfg(fdev) eq "u200" || $cnfg(fdev) eq "u250"} {
+ 
+ }
+ 
++# alivu13p: discrete DDR4 (8x MT40A512M16 + 1 ECC device per channel), 400 MHz reference clocks.
++# Controller settings are the ones that calibrate on this board (alivu13p designs/02_ddr4_cal).
++if {$cnfg(fdev) eq "alivu13p"} {
++    set ecc 1
++
++    for {set i 0} {$i < 4} {incr i} {
++        if {$cnfg(ddr_$i) ne 1} { continue }
++        create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 c$i\_ddr4
++        set_property -dict [list CONFIG.FREQ_HZ {400000000}] [create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 c$i\_sys_clk_0]
++        set_property -dict [list \
++            CONFIG.PROTOCOL {AXI4LITE} \
++            CONFIG.FREQ_HZ {300000000} \
++            CONFIG.MAX_BURST_LENGTH {1} \
++            CONFIG.SUPPORTS_NARROW_BURST {0} \
++        ] [create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ctrl_ddr_$i]
++
++        set ddr4_$i [create_bd_cell -type ip -vlnv xilinx.com:ip:ddr4:2.2 ddr4_$i]
++        set_property -dict [list \
++            CONFIG.C0.DDR4_MemoryPart {MT40A512M16HA-083E} \
++            CONFIG.C0.DDR4_MemoryType {Components} \
++            CONFIG.C0.DDR4_MemoryVoltage {1.2V} \
++            CONFIG.C0.DDR4_DataWidth {72} \
++            CONFIG.C0.DDR4_Ecc {true} \
++            CONFIG.C0.DDR4_DataMask {NO_DM_NO_DBI} \
++            CONFIG.C0.DDR4_CasLatency {16} \
++            CONFIG.C0.DDR4_CasWriteLatency {12} \
++            CONFIG.C0.DDR4_InputClockPeriod {2499} \
++            CONFIG.C0.DDR4_TimePeriod {833} \
++            CONFIG.C0.DDR4_PhyClockRatio {4:1} \
++            CONFIG.C0.DDR4_AxiSelection {true} \
++            CONFIG.C0.DDR4_AxiDataWidth {512} \
++            CONFIG.C0.DDR4_AxiAddressWidth {32} \
++            CONFIG.C0.DDR4_Mem_Add_Map {ROW_COLUMN_BANK} \
++            CONFIG.C0.DDR4_Slot {Single} \
++            CONFIG.C0.DDR4_Clamshell {false} \
++        ] [get_bd_cells ddr4_$i]
++
++        create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 rst_ddr4_$i\_300M
++    }
++}
++
+ # u280
+ if {$cnfg(fdev) eq "u280"} {
+     set ecc 1
+diff --git a/hw/bd/ultrascale_plus/cr_pci.tcl b/hw/bd/ultrascale_plus/cr_pci.tcl
+index c5e1255..e5f672a 100644
+--- a/hw/bd/ultrascale_plus/cr_pci.tcl
++++ b/hw/bd/ultrascale_plus/cr_pci.tcl
+@@ -305,7 +305,7 @@ proc cr_bd_design_static { parentCell } {
+   set bypass [expr {(1 << ($cnfg(n_hchan))) - 1}]
+   set bypass [dec2bin $bypass]
+ 
+-if {$cnfg(fdev) eq "u250" || $cnfg(fdev) eq "u200"} {
++if {$cnfg(fdev) eq "u250" || $cnfg(fdev) eq "u200" || $cnfg(fdev) eq "alivu13p"} {
+     # Create instance: xdma_0, and set properties
+     set cmd "set xdma_0 \[ create_bd_cell -type ip -vlnv $xdma_vlnv xdma_0 ]
+             set_property -dict \[ list \
+@@ -344,6 +344,11 @@ if {$cnfg(fdev) eq "u250" || $cnfg(fdev) eq "u200"} {
+               CONFIG.en_ext_ch_gt_drp {true} \
+             ] \$xdma_0"
+     eval $cmd
++
++    # ALIVU13P: the x16 lanes are quads 224-227, reachable only from the SLR1 hard block
++    if {$cnfg(fdev) eq "alivu13p"} {
++        set_property -dict [list CONFIG.mode_selection {Advanced} CONFIG.pcie_blk_locn {X0Y1}] $xdma_0
++    }
+ }
+ 
+ if {$cnfg(fdev) eq "u280" || $cnfg(fdev) eq "u55c"} {
+diff --git a/hw/templates/common/cyt_top_tmplt.txt b/hw/templates/common/cyt_top_tmplt.txt
+index ba806a7..e83db02 100644
+--- a/hw/templates/common/cyt_top_tmplt.txt
++++ b/hw/templates/common/cyt_top_tmplt.txt
+@@ -67,21 +67,25 @@ module cyt_top (
+ {% endif %}
+ {% endif %}
+ {% endif %}    
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or cnfg.fdev == 'alivu13p' %}
+     // DDR4 0
+     (* io_buffer_type = "none" *) output wire                 c0_ddr4_act_n,
+     (* io_buffer_type = "none" *) output wire[16:0]           c0_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c0_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c0_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c0_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c0_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[8:0]            c0_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire                 c0_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c0_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  wire                 c0_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c0_sys_clk_n,
+@@ -89,35 +93,43 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire                 c1_ddr4_act_n,
+     (* io_buffer_type = "none" *) output wire[16:0]           c1_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c1_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c1_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c1_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c1_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c1_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c1_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[8:0]            c1_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire                 c1_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c1_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  wire                 c1_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c1_sys_clk_n,
+     {% endif %}
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'alivu13p' %}
+     // DDR4 2
+     (* io_buffer_type = "none" *) output wire                 c2_ddr4_act_n,
+     (* io_buffer_type = "none" *) output wire[16:0]           c2_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c2_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c2_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c2_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c2_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c2_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c2_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[8:0]            c2_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire                 c2_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c2_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  wire                 c2_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c2_sys_clk_n,
+@@ -125,16 +137,20 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire                 c3_ddr4_act_n,
+     (* io_buffer_type = "none" *) output wire[16:0]           c3_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c3_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c3_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c3_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c3_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c3_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c3_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[8:0]            c3_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire                 c3_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c3_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  wire                 c3_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c3_sys_clk_n,
+@@ -183,17 +199,21 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire[16:0]           c0_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c0_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]            c0_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c0_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c0_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c0_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c0_ddr4_dqs_c,
+     // DDR4 1
+     (* io_buffer_type = "none" *) input  wire                 c1_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c1_sys_clk_n,
+@@ -201,17 +221,21 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire[16:0]           c1_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c1_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]            c1_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]            c1_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]            c1_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c1_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c1_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c1_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c1_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c1_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c1_ddr4_dqs_c,
+     // DDR4 2
+     (* io_buffer_type = "none" *) input  wire                 c2_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c2_sys_clk_n,
+@@ -219,17 +243,21 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire[16:0]           c2_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c2_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]            c2_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]            c2_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]            c2_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c2_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c2_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c2_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c2_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c2_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c2_ddr4_dqs_c,
+     // DDR4 3
+     (* io_buffer_type = "none" *) input  wire                 c3_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                 c3_sys_clk_n,
+@@ -237,17 +265,21 @@ module cyt_top (
+     (* io_buffer_type = "none" *) output wire[16:0]           c3_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]            c3_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]            c3_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]            c3_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]            c3_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                 c3_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]           c3_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c3_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]           c3_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c3_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]           c3_ddr4_dqs_c,
+     {% endif %}
+     {% if cnfg.fdev == 'u280' or cnfg.fdev == 'u50d' or cnfg.fdev == 'u55c' %}
+     // HBM
+@@ -262,6 +294,13 @@ module cyt_top (
+     // STATIC I/O
+     output wire                 fpga_burn,
+     {% endif %}
++    {% if cnfg.fdev == 'alivu13p' %}
++    // STATIC I/O: QSFP module control
++    output wire                 qsfp0_resetl,
++    output wire                 qsfp0_lpmode,
++    output wire                 qsfp1_resetl,
++    output wire                 qsfp1_lpmode,
++    {% endif %}
+     {% if cnfg.fdev == 'enzian' %}
+     // ECI
+     input  wire[1:0]            prgc_clk_p,
+@@ -335,6 +374,13 @@ module cyt_top (
+     // The notorius D32 pin
+     assign fpga_burn = 1'b0;
+ 
++{% endif %}{% if cnfg.fdev == 'alivu13p' %}
++    // QSFP modules out of reset, full power
++    assign qsfp0_resetl = 1'b1;
++    assign qsfp0_lpmode = 1'b0;
++    assign qsfp1_resetl = 1'b1;
++    assign qsfp1_lpmode = 1'b0;
++
+ {% endif %}
+     // ================-----------------------------------------------------------------
+     // STATIC WRAPPER 
+@@ -524,7 +570,7 @@ module cyt_top (
+         .gt1_refclk_n(gt1_refclk_n),
+     {% endif %}
+     {% endif %}
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or cnfg.fdev == 'alivu13p' %}
+         .c0_ddr4_act_n(c0_ddr4_act_n),
+         .c0_ddr4_adr(c0_ddr4_adr),
+         .c0_ddr4_ba(c0_ddr4_ba),
+@@ -537,7 +583,11 @@ module cyt_top (
+         .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+         .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+         .c0_ddr4_odt(c0_ddr4_odt),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c0_ddr4_dm_n(c0_ddr4_dm_n),
++        {% else %}
+         .c0_ddr4_par(c0_ddr4_par),
++        {% endif %}
+         .c0_ddr4_reset_n(c0_ddr4_reset_n),
+         .c0_sys_clk_p(c0_sys_clk_p),
+         .c0_sys_clk_n(c0_sys_clk_n),
+@@ -554,12 +604,16 @@ module cyt_top (
+         .c1_ddr4_dqs_c(c1_ddr4_dqs_c),
+         .c1_ddr4_dqs_t(c1_ddr4_dqs_t),
+         .c1_ddr4_odt(c1_ddr4_odt),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c1_ddr4_dm_n(c1_ddr4_dm_n),
++        {% else %}
+         .c1_ddr4_par(c1_ddr4_par),
++        {% endif %}
+         .c1_ddr4_reset_n(c1_ddr4_reset_n),
+         .c1_sys_clk_p(c1_sys_clk_p),
+         .c1_sys_clk_n(c1_sys_clk_n),
+     {% endif %}
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'alivu13p' %}
+         .c2_ddr4_act_n(c2_ddr4_act_n),
+         .c2_ddr4_adr(c2_ddr4_adr),
+         .c2_ddr4_ba(c2_ddr4_ba),
+@@ -572,7 +626,11 @@ module cyt_top (
+         .c2_ddr4_dqs_c(c2_ddr4_dqs_c),
+         .c2_ddr4_dqs_t(c2_ddr4_dqs_t),
+         .c2_ddr4_odt(c2_ddr4_odt),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c2_ddr4_dm_n(c2_ddr4_dm_n),
++        {% else %}
+         .c2_ddr4_par(c2_ddr4_par),
++        {% endif %}
+         .c2_ddr4_reset_n(c2_ddr4_reset_n),
+         .c2_sys_clk_p(c2_sys_clk_p),
+         .c2_sys_clk_n(c2_sys_clk_n),
+@@ -589,7 +647,11 @@ module cyt_top (
+         .c3_ddr4_dqs_c(c3_ddr4_dqs_c),
+         .c3_ddr4_dqs_t(c3_ddr4_dqs_t),
+         .c3_ddr4_odt(c3_ddr4_odt),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c3_ddr4_dm_n(c3_ddr4_dm_n),
++        {% else %}
+         .c3_ddr4_par(c3_ddr4_par),
++        {% endif %}
+         .c3_ddr4_reset_n(c3_ddr4_reset_n),
+         .c3_sys_clk_p(c3_sys_clk_p),
+         .c3_sys_clk_n(c3_sys_clk_n),
+@@ -640,7 +702,11 @@ module cyt_top (
+         .c0_ddr4_cs_n(c0_ddr4_cs_n),
+         .c0_ddr4_ck_t(c0_ddr4_ck_t),
+         .c0_ddr4_ck_c(c0_ddr4_ck_c),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c0_ddr4_dm_n(c0_ddr4_dm_n),
++        {% else %}
+         .c0_ddr4_par(c0_ddr4_par),
++        {% endif %}
+         .c0_ddr4_reset_n(c0_ddr4_reset_n),
+         .c0_ddr4_dq(c0_ddr4_dq),
+         .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+@@ -658,7 +724,11 @@ module cyt_top (
+         .c1_ddr4_cs_n(c1_ddr4_cs_n),
+         .c1_ddr4_ck_t(c1_ddr4_ck_t),
+         .c1_ddr4_ck_c(c1_ddr4_ck_c),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c1_ddr4_dm_n(c1_ddr4_dm_n),
++        {% else %}
+         .c1_ddr4_par(c1_ddr4_par),
++        {% endif %}
+         .c1_ddr4_reset_n(c1_ddr4_reset_n),
+         .c1_ddr4_dq(c1_ddr4_dq),
+         .c1_ddr4_dqs_t(c1_ddr4_dqs_t),
+@@ -676,7 +746,11 @@ module cyt_top (
+         .c2_ddr4_cs_n(c2_ddr4_cs_n),
+         .c2_ddr4_ck_t(c2_ddr4_ck_t),
+         .c2_ddr4_ck_c(c2_ddr4_ck_c),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c2_ddr4_dm_n(c2_ddr4_dm_n),
++        {% else %}
+         .c2_ddr4_par(c2_ddr4_par),
++        {% endif %}
+         .c2_ddr4_reset_n(c2_ddr4_reset_n),
+         .c2_ddr4_dq(c2_ddr4_dq),
+         .c2_ddr4_dqs_t(c2_ddr4_dqs_t),
+@@ -694,7 +768,11 @@ module cyt_top (
+         .c3_ddr4_cs_n(c3_ddr4_cs_n),
+         .c3_ddr4_ck_t(c3_ddr4_ck_t),
+         .c3_ddr4_ck_c(c3_ddr4_ck_c),
++        {% if cnfg.fdev == 'alivu13p' %}
++        .c3_ddr4_dm_n(c3_ddr4_dm_n),
++        {% else %}
+         .c3_ddr4_par(c3_ddr4_par),
++        {% endif %}
+         .c3_ddr4_reset_n(c3_ddr4_reset_n),
+         .c3_ddr4_dq(c3_ddr4_dq),
+         .c3_ddr4_dqs_t(c3_ddr4_dqs_t),
+diff --git a/hw/templates/common/shell_top_tmplt.txt b/hw/templates/common/shell_top_tmplt.txt
+index fc1bd7d..927af94 100644
+--- a/hw/templates/common/shell_top_tmplt.txt
++++ b/hw/templates/common/shell_top_tmplt.txt
+@@ -150,21 +150,25 @@ module shell_top (
+     {% endif %}
+     {% endif %}
+ 
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or cnfg.fdev == 'alivu13p' %}
+     // DDR4 0
+     (* io_buffer_type = "none" *) output logic                              c0_ddr4_act_n,
+     (* io_buffer_type = "none" *) output logic[16:0]                        c0_ddr4_adr,
+     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_ba,
+-    (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_bg,
++    (* io_buffer_type = "none" *) output logic[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                         c0_ddr4_bg,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cke,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  logic[71:0]                        c0_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c0_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c0_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  logic[8:0]            c0_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output logic                              c0_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output logic                              c0_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_p,
+     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_n,
+@@ -173,35 +177,43 @@ module shell_top (
+     (* io_buffer_type = "none" *) output logic                              c1_ddr4_act_n,
+     (* io_buffer_type = "none" *) output logic[16:0]                        c1_ddr4_adr,
+     (* io_buffer_type = "none" *) output logic[1:0]                         c1_ddr4_ba,
+-    (* io_buffer_type = "none" *) output logic[1:0]                         c1_ddr4_bg,
++    (* io_buffer_type = "none" *) output logic[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                         c1_ddr4_bg,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c1_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c1_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c1_ddr4_cke,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c1_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  logic[71:0]                        c1_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c1_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c1_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c1_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c1_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c1_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  logic[8:0]            c1_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output logic                              c1_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output logic                              c1_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  logic                              c1_sys_clk_p,
+     (* io_buffer_type = "none" *) input  logic                              c1_sys_clk_n,
+     {% endif %}
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'alivu13p' %}
+     // DDR4 0
+     (* io_buffer_type = "none" *) output logic                              c2_ddr4_act_n,
+     (* io_buffer_type = "none" *) output logic[16:0]                        c2_ddr4_adr,
+     (* io_buffer_type = "none" *) output logic[1:0]                         c2_ddr4_ba,
+-    (* io_buffer_type = "none" *) output logic[1:0]                         c2_ddr4_bg,
++    (* io_buffer_type = "none" *) output logic[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                         c2_ddr4_bg,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c2_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c2_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c2_ddr4_cke,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c2_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  logic[71:0]                        c2_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c2_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c2_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c2_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c2_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c2_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  logic[8:0]            c2_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output logic                              c2_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output logic                              c2_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  logic                              c2_sys_clk_p,
+     (* io_buffer_type = "none" *) input  logic                              c2_sys_clk_n,
+@@ -209,16 +221,20 @@ module shell_top (
+     (* io_buffer_type = "none" *) output logic                              c3_ddr4_act_n,
+     (* io_buffer_type = "none" *) output logic[16:0]                        c3_ddr4_adr,
+     (* io_buffer_type = "none" *) output logic[1:0]                         c3_ddr4_ba,
+-    (* io_buffer_type = "none" *) output logic[1:0]                         c3_ddr4_bg,
++    (* io_buffer_type = "none" *) output logic[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                         c3_ddr4_bg,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c3_ddr4_ck_c,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c3_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c3_ddr4_cke,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c3_ddr4_cs_n,
+     (* io_buffer_type = "none" *) inout  logic[71:0]                        c3_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c3_ddr4_dqs_c,
+-    (* io_buffer_type = "none" *) inout  logic[17:0]                        c3_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c3_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  logic[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                        c3_ddr4_dqs_t,
+     (* io_buffer_type = "none" *) output logic[0:0]                         c3_ddr4_odt,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  logic[8:0]            c3_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output logic                              c3_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output logic                              c3_ddr4_reset_n,
+     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_p,
+     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_n,
+@@ -267,17 +283,21 @@ module shell_top (
+     (* io_buffer_type = "none" *) output wire[16:0]                         c0_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                          c0_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c0_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c0_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c0_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]                          c0_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]                          c0_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                               c0_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]                         c0_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c0_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c0_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c0_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c0_ddr4_dqs_c,
+     // DDR4 1
+     (* io_buffer_type = "none" *) input  wire                               c1_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                               c1_sys_clk_n,
+@@ -285,17 +305,21 @@ module shell_top (
+     (* io_buffer_type = "none" *) output wire[16:0]                         c1_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                          c1_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c1_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c1_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c1_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]                          c1_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]                          c1_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                               c1_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]                         c1_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c1_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c1_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c1_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c1_ddr4_dqs_c,
+     // DDR4 2
+     (* io_buffer_type = "none" *) input  wire                               c2_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                               c2_sys_clk_n,
+@@ -303,17 +327,21 @@ module shell_top (
+     (* io_buffer_type = "none" *) output wire[16:0]                         c2_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                          c2_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c2_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c2_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c2_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]                          c2_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]                          c2_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                               c2_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]                         c2_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c2_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c2_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c2_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c2_ddr4_dqs_c,
+     // DDR4 3
+     (* io_buffer_type = "none" *) input  wire                               c3_sys_clk_p,
+     (* io_buffer_type = "none" *) input  wire                               c3_sys_clk_n,
+@@ -321,17 +349,21 @@ module shell_top (
+     (* io_buffer_type = "none" *) output wire[16:0]                         c3_ddr4_adr,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_c,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_ba,
+-    (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_bg,
++    (* io_buffer_type = "none" *) output wire[{{ '0' if cnfg.fdev == 'alivu13p' else '1' }}:0]                          c3_ddr4_bg,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_cke,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_odt,
+     (* io_buffer_type = "none" *) output wire[1:0]                          c3_ddr4_cs_n,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c3_ddr4_ck_t,
+     (* io_buffer_type = "none" *) output wire[0:0]                          c3_ddr4_ck_c,
++    {% if cnfg.fdev == 'alivu13p' %}
++    (* io_buffer_type = "none" *) inout  wire[0:0]                          c3_ddr4_dm_n,
++    {% else %}
+     (* io_buffer_type = "none" *) output wire[0:0]                          c3_ddr4_par,
++    {% endif %}
+     (* io_buffer_type = "none" *) output wire                               c3_ddr4_reset_n,
+     (* io_buffer_type = "none" *) inout  wire[71:0]                         c3_ddr4_dq,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c3_ddr4_dqs_t,
+-    (* io_buffer_type = "none" *) inout  wire[17:0]                         c3_ddr4_dqs_c,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c3_ddr4_dqs_t,
++    (* io_buffer_type = "none" *) inout  wire[{{ '8' if cnfg.fdev == 'alivu13p' else '17' }}:0]                         c3_ddr4_dqs_c,
+     {% endif %}
+     {% if cnfg.fdev == 'u280' or cnfg.fdev == 'u50d' or cnfg.fdev == 'u55c' %}
+     (* io_buffer_type = "none" *) input  wire[0:0]                          hbm_clk_clk_n,
+@@ -897,7 +929,7 @@ module shell_top (
+     // ================-----------------------------------------------------------------
+ 
+     design_ddr inst_int_ddr (
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or cnfg.fdev == 'alivu13p' %}
+         {% if cnfg.ddr_0 %}
+             .c0_ddr4_act_n(c0_ddr4_act_n),
+             .c0_ddr4_adr(c0_ddr4_adr),
+@@ -911,7 +943,11 @@ module shell_top (
+             .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+             .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+             .c0_ddr4_odt(c0_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c0_ddr4_dm_n(c0_ddr4_dm_n),
++            {% else %}
+             .c0_ddr4_par(c0_ddr4_par),
++            {% endif %}
+             .c0_ddr4_reset_n(c0_ddr4_reset_n),
+             .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+             .c0_sys_clk_0_clk_p(c0_sys_clk_p),
+@@ -945,7 +981,11 @@ module shell_top (
+             .c1_ddr4_dqs_c(c1_ddr4_dqs_c),
+             .c1_ddr4_dqs_t(c1_ddr4_dqs_t),
+             .c1_ddr4_odt(c1_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c1_ddr4_dm_n(c1_ddr4_dm_n),
++            {% else %}
+             .c1_ddr4_par(c1_ddr4_par),
++            {% endif %}
+             .c1_ddr4_reset_n(c1_ddr4_reset_n),
+             .c1_sys_clk_0_clk_n(c1_sys_clk_n),
+             .c1_sys_clk_0_clk_p(c1_sys_clk_p),
+@@ -967,7 +1007,7 @@ module shell_top (
+             .axi_ctrl_ddr_1_wvalid(1'b0),
+         {% endif %}
+     {% endif %}
+-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' %}
++    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'alivu13p' %}
+         {% if cnfg.ddr_2 %}
+             .c2_ddr4_act_n(c2_ddr4_act_n),
+             .c2_ddr4_adr(c2_ddr4_adr),
+@@ -981,7 +1021,11 @@ module shell_top (
+             .c2_ddr4_dqs_c(c2_ddr4_dqs_c),
+             .c2_ddr4_dqs_t(c2_ddr4_dqs_t),
+             .c2_ddr4_odt(c2_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c2_ddr4_dm_n(c2_ddr4_dm_n),
++            {% else %}
+             .c2_ddr4_par(c2_ddr4_par),
++            {% endif %}
+             .c2_ddr4_reset_n(c2_ddr4_reset_n),
+             .c2_sys_clk_0_clk_n(c2_sys_clk_n),
+             .c2_sys_clk_0_clk_p(c2_sys_clk_p),
+@@ -1015,7 +1059,11 @@ module shell_top (
+             .c3_ddr4_dqs_c(c3_ddr4_dqs_c),
+             .c3_ddr4_dqs_t(c3_ddr4_dqs_t),
+             .c3_ddr4_odt(c3_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c3_ddr4_dm_n(c3_ddr4_dm_n),
++            {% else %}
+             .c3_ddr4_par(c3_ddr4_par),
++            {% endif %}
+             .c3_ddr4_reset_n(c3_ddr4_reset_n),
+             .c3_sys_clk_0_clk_n(c3_sys_clk_n),
+             .c3_sys_clk_0_clk_p(c3_sys_clk_p),
+@@ -1090,7 +1138,11 @@ module shell_top (
+             .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+             .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+             .c0_ddr4_odt(c0_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c0_ddr4_dm_n(c0_ddr4_dm_n),
++            {% else %}
+             .c0_ddr4_par(c0_ddr4_par),
++            {% endif %}
+             .c0_ddr4_reset_n(c0_ddr4_reset_n),
+             .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+             .c0_sys_clk_0_clk_p(c0_sys_clk_p),
+@@ -1125,7 +1177,11 @@ module shell_top (
+             .c1_ddr4_dqs_c(c1_ddr4_dqs_c),
+             .c1_ddr4_dqs_t(c1_ddr4_dqs_t),
+             .c1_ddr4_odt(c1_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c1_ddr4_dm_n(c1_ddr4_dm_n),
++            {% else %}
+             .c1_ddr4_par(c1_ddr4_par),
++            {% endif %}
+             .c1_ddr4_reset_n(c1_ddr4_reset_n),
+             .c1_sys_clk_0_clk_n(c1_sys_clk_n),
+             .c1_sys_clk_0_clk_p(c1_sys_clk_p),
+@@ -1160,7 +1216,11 @@ module shell_top (
+             .c2_ddr4_dqs_c(c2_ddr4_dqs_c),
+             .c2_ddr4_dqs_t(c2_ddr4_dqs_t),
+             .c2_ddr4_odt(c2_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c2_ddr4_dm_n(c2_ddr4_dm_n),
++            {% else %}
+             .c2_ddr4_par(c2_ddr4_par),
++            {% endif %}
+             .c2_ddr4_reset_n(c2_ddr4_reset_n),
+             .c2_sys_clk_0_clk_n(c2_sys_clk_n),
+             .c2_sys_clk_0_clk_p(c2_sys_clk_p),
+@@ -1195,7 +1255,11 @@ module shell_top (
+             .c3_ddr4_dqs_c(c3_ddr4_dqs_c),
+             .c3_ddr4_dqs_t(c3_ddr4_dqs_t),
+             .c3_ddr4_odt(c3_ddr4_odt),
++            {% if cnfg.fdev == 'alivu13p' %}
++            .c3_ddr4_dm_n(c3_ddr4_dm_n),
++            {% else %}
+             .c3_ddr4_par(c3_ddr4_par),
++            {% endif %}
+             .c3_ddr4_reset_n(c3_ddr4_reset_n),
+             .c3_sys_clk_0_clk_n(c3_sys_clk_n),
+             .c3_sys_clk_0_clk_p(c3_sys_clk_p),
+diff --git a/scripts/ip_inst/network_infrastructure.tcl b/scripts/ip_inst/network_infrastructure.tcl
+index d188db2..a0fb88e 100644
+--- a/scripts/ip_inst/network_infrastructure.tcl
++++ b/scripts/ip_inst/network_infrastructure.tcl
+@@ -72,6 +72,19 @@ if {$cfg(fdev) eq "u250"} {
+     }
+ }
+ 
++# alivu13p: cage 0 (near the PCIe fingers) is GT bank 229, cage 1 is bank 233; both refclks are 161.13 MHz
++if {$cfg(fdev) eq "alivu13p"} {
++    if {$cfg(en_net_0) eq 1} {
++        create_ip -name cmac_usplus -vendor xilinx.com -library ip -module_name cmac_usplus_axis_0
++        set_property -dict [list CONFIG.CMAC_CAUI4_MODE {1} CONFIG.ENABLE_PIPELINE_REG {1} CONFIG.NUM_LANES {4x25} CONFIG.GT_REF_CLK_FREQ {161.1328125} CONFIG.USER_INTERFACE {AXIS} CONFIG.GT_DRP_CLK {100} CONFIG.TX_FLOW_CONTROL {0} CONFIG.RX_FLOW_CONTROL {0} CONFIG.CMAC_CORE_SELECT {CMACE4_X0Y7} CONFIG.GT_GROUP_SELECT {X1Y36~X1Y39} CONFIG.LANE1_GT_LOC {X1Y36} CONFIG.LANE2_GT_LOC {X1Y37} CONFIG.LANE3_GT_LOC {X1Y38} CONFIG.LANE4_GT_LOC {X1Y39} CONFIG.ADD_GT_CNRL_STS_PORTS {1} ] [get_ips cmac_usplus_axis_0]
++    }
++
++    if {$cfg(en_net_1) eq 1} {
++        create_ip -name cmac_usplus -vendor xilinx.com -library ip -module_name cmac_usplus_axis_0
++        set_property -dict [list CONFIG.CMAC_CAUI4_MODE {1} CONFIG.ENABLE_PIPELINE_REG {1} CONFIG.NUM_LANES {4x25} CONFIG.GT_REF_CLK_FREQ {161.1328125} CONFIG.USER_INTERFACE {AXIS} CONFIG.GT_DRP_CLK {100} CONFIG.TX_FLOW_CONTROL {0} CONFIG.RX_FLOW_CONTROL {0} CONFIG.CMAC_CORE_SELECT {CMACE4_X0Y9} CONFIG.GT_GROUP_SELECT {X1Y52~X1Y55} CONFIG.LANE1_GT_LOC {X1Y52} CONFIG.LANE2_GT_LOC {X1Y53} CONFIG.LANE3_GT_LOC {X1Y54} CONFIG.LANE4_GT_LOC {X1Y55} CONFIG.ADD_GT_CNRL_STS_PORTS {1} ] [get_ips cmac_usplus_axis_0]
++    }
++}
++
+ if {$cfg(fdev) eq "u280"} {
+     if {$cfg(en_net_0) eq 1} {
+         create_ip -name cmac_usplus -vendor xilinx.com -library ip -module_name cmac_usplus_axis_0 
