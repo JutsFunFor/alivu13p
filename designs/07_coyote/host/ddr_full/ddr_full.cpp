@@ -32,24 +32,21 @@ static inline uint64_t pattern(uint64_t word_index, uint64_t seed) {
 
 struct Buf { uint64_t *p; uint64_t len; uint64_t first_word; };
 
-static void wait_for(coyote::cThread &t, coyote::CoyoteOper op, uint32_t n) {
-    while (t.checkCompleted(op) < n) {}
-}
-
-// Coyote refuses a single sync/offload over 128 MiB (MAX_TRANSFER_SIZE); split each buffer.
-static uint32_t invoke_all(coyote::cThread &t, coyote::CoyoteOper op, const std::vector<Buf> &bufs) {
-    const uint64_t piece = 128ull << 20;
-    uint32_t n = 0;
-    for (auto &b : bufs)
-        for (uint64_t off = 0; off < b.len; off += piece, n++)
-            t.invoke(op, coyote::syncSg{(char *) b.p + off, b.len - off < piece ? b.len - off : piece});
-    return n;
+// Coyote refuses a single sync/offload over 128 MiB (MAX_TRANSFER_SIZE), and the driver migrates
+// whole buffers, finding them by their first page: so every buffer is at most 128 MiB and is
+// moved by one call starting at its first byte. (Splitting a larger buffer into pieces made the
+// upstream driver spin forever in the kernel on the second piece, 2026-11-30.)
+static const uint64_t kBufMax = 128ull << 20;
+// Each call returns once the driver has seen the DMA complete (IOCTL_OFFLOAD_REQ / IOCTL_SYNC_REQ wait for the
+// interrupt), so no completion polling: checkCompleted() does not count these operations (polling it spun forever).
+static void invoke_all(coyote::cThread &t, coyote::CoyoteOper op, const std::vector<Buf> &bufs) {
+    for (auto &b : bufs) t.invoke(op, coyote::syncSg{b.p, b.len});
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0);   // progress lines reach a log file as they happen
     const uint64_t huge_pages = argc > 1 ? strtoull(argv[1], nullptr, 0) : 6016;
     const uint64_t reg_mib    = argc > 2 ? strtoull(argv[2], nullptr, 0) : 256;
-    const uint64_t chunk      = 1ull << 30;          // 1 GiB host buffers (512 huge pages each)
     const uint64_t seed       = 0xA11F13Bull ^ (uint64_t) time(nullptr);
 
     coyote::cThread t(0, getpid());
@@ -57,15 +54,17 @@ int main(int argc, char **argv) {
     uint64_t words = 0;
 
     // Regular pages first: they land in the low region, 256 MiB upwards.
-    if (reg_mib) {
-        uint64_t len = reg_mib << 20;
+    for (uint64_t left = reg_mib << 20; left; ) {
+        uint64_t len = left < kBufMax ? left : kBufMax;
         void *p = t.getMem({coyote::CoyoteAllocType::REG, len});
+        if (!p) { fprintf(stderr, "FAIL: regular allocation of %llu bytes\n", (unsigned long long) len); return 2; }
         bufs.push_back({(uint64_t *) p, len, words});
         words += len / 8;
+        left -= len;
     }
-    // Huge pages: the whole 2 MiB region, in 1 GiB buffers.
+    // Huge pages: the whole 2 MiB region, in 128 MiB buffers (64 huge pages each).
     for (uint64_t left = huge_pages * (2ull << 20); left; ) {
-        uint64_t len = left < chunk ? left : chunk;
+        uint64_t len = left < kBufMax ? left : kBufMax;
         void *p = t.getMem({coyote::CoyoteAllocType::HPF, len});
         if (!p) { fprintf(stderr, "FAIL: hugepage allocation of %llu bytes\n", (unsigned long long) len); return 2; }
         bufs.push_back({(uint64_t *) p, len, words});
@@ -80,14 +79,13 @@ int main(int argc, char **argv) {
         for (uint64_t i = 0; i < b.len / 8; i++) b.p[i] = pattern(b.first_word + i, seed);
 
     auto t0 = std::chrono::steady_clock::now();
-    t.clearCompleted();
-    wait_for(t, coyote::CoyoteOper::LOCAL_OFFLOAD, invoke_all(t, coyote::CoyoteOper::LOCAL_OFFLOAD, bufs));
+    invoke_all(t, coyote::CoyoteOper::LOCAL_OFFLOAD, bufs);
     auto t1 = std::chrono::steady_clock::now();
 
     for (auto &b : bufs) memset(b.p, 0, b.len);
 
     auto t2 = std::chrono::steady_clock::now();
-    wait_for(t, coyote::CoyoteOper::LOCAL_SYNC, invoke_all(t, coyote::CoyoteOper::LOCAL_SYNC, bufs));
+    invoke_all(t, coyote::CoyoteOper::LOCAL_SYNC, bufs);
     auto t3 = std::chrono::steady_clock::now();
 
     uint64_t bad = 0, first_bad = ~0ull;
@@ -97,6 +95,28 @@ int main(int argc, char **argv) {
                 if (first_bad == ~0ull) first_bad = b.first_word + i;
                 bad++;
             }
+
+    // Where did a wrong word come from? For a sample of bad words, look for the value at word offsets +-2^k
+    // (k = 10..31: 8 KiB .. 16 GiB): a hit means card address bits alias (a missing / stuck address line).
+    if (bad) {
+        uint64_t shown = 0, step = bad / 16 + 1, seen = 0;
+        for (auto &b : bufs)
+            for (uint64_t i = 0; i < b.len / 8 && shown < 16; i++) {
+                uint64_t w = b.first_word + i, v = b.p[i];
+                if (v == pattern(w, seed) || seen++ % step) continue;
+                long long hit = 0;
+                for (int k = 10; k <= 31 && !hit; k++)
+                    for (int sgn = -1; sgn <= 1 && !hit; sgn += 2) {
+                        long long d = sgn * (1ll << k);
+                        if ((long long) w + d >= 0 && v == pattern(w + d, seed)) hit = d;
+                    }
+                printf("  bad word at test byte %llu (card ~%.3f GiB): %s\n", (unsigned long long) w * 8,
+                       (w * 8 + (256ull << 20)) / 1073741824.0 + (w * 8 >= (reg_mib << 20) ? 4.0 - reg_mib / 1024.0 : 0.0),
+                       v == 0 ? "zero (never written back)" : hit ? ("data of word offset " + std::to_string(hit) + " words (" +
+                       std::to_string(hit * 8.0 / 1073741824.0) + " GiB)").c_str() : "no match within +-16 GiB");
+                shown++;
+            }
+    }
 
     auto s = [](auto a, auto b) { return std::chrono::duration<double>(b - a).count(); };
     printf("offload %.3f GiB in %.2f s (%.2f GB/s), sync in %.2f s (%.2f GB/s)\n", gib,

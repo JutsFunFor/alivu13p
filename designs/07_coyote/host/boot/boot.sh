@@ -36,13 +36,24 @@ if [ ! -f "$ko" ]; then
     make -C "$DIR/driver" TARGET_PLATFORM=ultrascale_plus N_LARGE_CHUNKS=3080192 >/dev/null || { echo "FAIL: driver build"; exit 1; }
     mkdir -p "$(dirname "$ko")" && cp "$DIR/driver/build/coyote_driver.ko" "$ko"
 fi
-grep -q '^coyote_driver ' /proc/modules || insmod "$ko" || { echo "FAIL: insmod"; exit 1; }
+# Network identity of the card's 100G port (used only by shells with RDMA/TCP). Private
+# subnet and a locally administered MAC by default; override in /etc/alivu13p-coyote.conf.
+FPGA_IP=10.0.100.2
+FPGA_MAC=02:a1:13:00:00:01
+[ -r /etc/alivu13p-coyote.conf ] && . /etc/alivu13p-coyote.conf
+ip_hex=$(printf '%02X' $(echo "$FPGA_IP" | tr . ' '))
+mac_hex=$(echo "$FPGA_MAC" | tr -d : | tr a-f A-F)
+echo "network identity (if the shell has a network stack): $FPGA_IP $FPGA_MAC"
+grep -q '^coyote_driver ' /proc/modules || insmod "$ko" ip_addr="$ip_hex" mac_addr="$mac_hex" || { echo "FAIL: insmod"; exit 1; }
 sleep 2
 if ! ls /dev/coyote_fpga_0_v0 >/dev/null 2>&1; then
     echo "FAIL: driver loaded but created no vFPGA device"; dmesg | grep -iE 'coyote|probe' | tail -20; exit 1
 fi
 chmod 666 /dev/coyote_fpga_* # single-user workstation: user-space Coyote apps run unprivileged
 ls /dev/coyote_fpga_* | tr '\n' ' '; echo
+# One line on what this shell provides (streams / card memory / RDMA / TCP)
+sed 's/\x1b\[[0-9;]*m//g' /sys/kernel/coyote_sysfs_0/cyt_attr_cnfg 2>/dev/null \
+    | grep -E '^(probe|number of vFPGAs|enabled (streams|memory|RDMA|TCP))' | paste -sd ';' -
 
 # Short self-test: example 01's loopback through the vFPGA, from host memory and from card DDR4,
 # on regular pages so no hugepage reservation is needed at boot.
@@ -54,4 +65,8 @@ for stream in 1 0; do
         echo "FAIL: self-test stream=$stream"; cat /tmp/alivu13p-coyote-selftest.txt; exit 1
     fi
 done
+# The self-test ran as root, so Coyote's named semaphore (/dev/shm/sem.mutex_dev_<n>_vfpa_<m>,
+# created on first use) is root-only and every unprivileged app then fails with
+# boost::interprocess "Permission denied" (2026-11-30). Open it up like the device nodes.
+chmod 666 /dev/shm/sem.mutex_dev_* 2>/dev/null
 echo "OK: Coyote card ready"

@@ -77,6 +77,96 @@ index a46d17a..84dbcff 100644
  #endif
  
  // On Versal devices, users have fine-grained control over the HBM bank 
+diff --git a/driver/src/vfpga/vfpga_gup.c b/driver/src/vfpga/vfpga_gup.c
+index 17b19ca..4bd9cac 100644
+--- a/driver/src/vfpga/vfpga_gup.c
++++ b/driver/src/vfpga/vfpga_gup.c
+@@ -805,10 +805,17 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
+     uint64_t vaddr_tmp = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+ 
++    // ALIVU13P: buffers are hashed by their first page, so a bucket lookup keyed by vaddr_tmp
++    // only finds a buffer when the range starts on that first page. A range starting inside a
++    // buffer (e.g. the second 128 MB piece of a larger one) matched nothing, and the loop then
++    // spun in the kernel forever with the device locked (soft lockup, 2026-11-30). Scan the
++    // whole (small) table instead, and fail if a page belongs to no mapped buffer.
+     struct user_pages *tmp_entry;
++    int bkt;
+     while (vaddr_tmp <= vaddr_last) {
+-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
++        uint64_t vaddr_prev = vaddr_tmp;
++        hash_for_each(user_buff_map[device->id][ctid], bkt, tmp_entry, entry) {
++            if(vaddr_tmp <= vaddr_last && vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
+                 struct pf_aligned_desc pf_desc;
+                 pf_desc.vaddr = tmp_entry->vaddr;
+                 pf_desc.n_pages = tmp_entry->n_pages;
+@@ -830,9 +837,13 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
+                 tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
+                 ret_val = 0;
+ 
+-                vaddr_tmp += tmp_entry->n_pages;
++                vaddr_tmp = tmp_entry->vaddr + tmp_entry->n_pages;
+             }
+         }
++        if (vaddr_tmp == vaddr_prev) {
++            pr_warn("page %llx is not in any mapped buffer, ctid %d\n", vaddr_tmp, ctid);
++            return -EINVAL;
++        }
+     }
+ 
+     return ret_val;
+@@ -852,10 +863,17 @@ int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int3
+     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+ 
+     // Iterate, until all the pages have been synced
++    // ALIVU13P: buffers are hashed by their first page, so a bucket lookup keyed by vaddr_tmp
++    // only finds a buffer when the range starts on that first page. A range starting inside a
++    // buffer (e.g. the second 128 MB piece of a larger one) matched nothing, and the loop then
++    // spun in the kernel forever with the device locked (soft lockup, 2026-11-30). Scan the
++    // whole (small) table instead, and fail if a page belongs to no mapped buffer.
+     struct user_pages *tmp_entry;
++    int bkt;
+     while (vaddr_tmp <= vaddr_last) {
+-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
++        uint64_t vaddr_prev = vaddr_tmp;
++        hash_for_each(user_buff_map[device->id][ctid], bkt, tmp_entry, entry) {
++            if(vaddr_tmp <= vaddr_last && vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
+                 struct pf_aligned_desc pf_desc;
+                 pf_desc.vaddr = tmp_entry->vaddr;
+                 pf_desc.n_pages = tmp_entry->n_pages;
+@@ -876,9 +894,13 @@ int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int3
+                 }
+                 ret_val = 0;
+ 
+-                vaddr_tmp += tmp_entry->n_pages;
++                vaddr_tmp = tmp_entry->vaddr + tmp_entry->n_pages;
+             }
+         }
++        if (vaddr_tmp == vaddr_prev) {
++            pr_warn("page %llx is not in any mapped buffer, ctid %d\n", vaddr_tmp, ctid);
++            return -EINVAL;
++        }
+     }
+ 
+     return ret_val;
+diff --git a/driver/src/vfpga/vfpga_hw.c b/driver/src/vfpga/vfpga_hw.c
+index ba7abe7..2261907 100644
+--- a/driver/src/vfpga/vfpga_hw.c
++++ b/driver/src/vfpga/vfpga_hw.c
+@@ -248,7 +248,10 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
+             partition->alloc = partition->alloc->next;
+         }
+ 
+-        card_physical_address[i] = (partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
++        // ALIVU13P: the shift in 64 bits. chunk.id is uint32_t, so id << 12 wrapped at 4 GiB once a block holds more
++        // than 2^20 chunks (N_LARGE_CHUNKS above the upstream default): huge pages 4 GiB apart got the same card
++        // address (data overwritten, 2026-11-30 ddr_full) and frees hit the wrong chunks ("likely bug" warnings).
++        card_physical_address[i] = ((uint64_t) partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
+ 
+         partition->free_chunks--;
+         partition->alloc->used = true;
 diff --git a/examples/10_app_reconfiguration/hw/CMakeLists.txt b/examples/10_app_reconfiguration/hw/CMakeLists.txt
 index 41ce48e..e32d0c5 100644
 --- a/examples/10_app_reconfiguration/hw/CMakeLists.txt

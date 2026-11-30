@@ -64,6 +64,10 @@ Latest: [DDR4 and PCIe validation after warm reboot](docs/validation-2026-09-17.
 | XDMA driver build on kernel 6.8 | ✅ | `third_party/dma_ip_drivers` | builds clean **unpatched** on 6.8.0-138 (2026-09-17). Current upstream already carries the 6.3/6.4 guards; no patch needed |
 | Main board I2C | ❓ | — | genuinely unknown. The assignment in circulation points at cage 1's I2C pins with SCL/SDA swapped; see [docs/board-facts.md](docs/board-facts.md) |
 | Board pin assignments | ✅ | `xdc/` | 534 assignments checked against the device package database — existence, role, collisions, bank voltage, differential pairing, transceiver lane consistency. Runs in CI |
+| Coyote v2 (static + shell) | ✅ | `designs/07_coyote` | static layer + example-01 shell boot from QSPI flash at power-on; enumerates Gen3 x8 with all three BARs after a cold boot; driver + DMA self-test at every boot pass (host 3.7–4.2 GB/s, card 3.0 GB/s) (2026-11-30) |
+| Card DDR4 through Coyote, 16 GB | ✅ | `designs/07_coyote` | `ddr_full`: 15.75 GiB (every address the driver hands out) written and read back identical, offload 1.48 GB/s / sync 2.00 GB/s; needed two driver fixes (4 GiB address wrap, kernel spin), now in the patch (2026-11-30) |
+| QSPI flash boot | ✅ | `tools/flash_program.tcl` | MT25QU02G, JEDEC `20 BB 22`; Coyote image written, verified, boots DONE=1 at power-on (2026-11-29) |
+| Coyote RDMA / 100G (CMAC) shell | ⚙️ | `designs/07_coyote` | builds to routing; not timing-closed (WNS −0.73 ns mid-route). Vivado 2025.2 segfaults in `opt_design` BUFG optimisation on it |
 | 100G NIC | ❌ | — | separate repository, not yet started |
 
 ## What is established, and how
@@ -148,6 +152,7 @@ be right.
 | `designs/04_pcie_ddr4` | ✅ | WNS +0.223 ns, WHS +0.010 ns. One MIG plus a x16 endpoint in the same SLR |
 | `designs/05_pcie_stream` | ✅ | WNS +0.185 ns, WHS +0.010 ns. No memory in the design at all |
 | `designs/06_board_mgmt` | ✅ | WNS +0.207 ns, WHS +0.010 ns. Its timing exceptions are excluded from synthesis: Vivado 2025.2 segfaults applying them there, reproducibly, with the stack inside its own timing engine |
+| `designs/07_coyote` | ✅ | static + example-01 shell: WNS +0.006 ns, WHS +0.005 ns. Upstream Coyote `fa58c75` + `patches/`; see its README |
 
 ## Toolchain notes
 
