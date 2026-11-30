@@ -1,0 +1,16 @@
+[Unit]
+Description=ALIVU13P FPGA thermal watchdog (JTAG SYSMON; warn 80 C, cooldown 90 C, silicon shutdown 97 C)
+After=network.target
+
+[Service]
+User=me
+Environment=ALIVU13P_JTAG=localhost:3121/xilinx_tcf/Digilent/210308A65CD1
+Environment=PATH=/home/me/Xilinx/2025.2/Vivado/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/tmp
+ExecStart=/home/me/Xilinx/2025.2/Vivado/bin/vivado -nojournal -nolog -mode batch -source /home/me/code/fpga/vu13p/alivu13p/tools/thermal_watch.tcl -tclargs ${ALIVU13P_JTAG} /home/me/code/fpga/logs/fpga_temp.csv /home/me/code/fpga/vu13p/alivu13p/host/thermal/fpga_cooldown.sh
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

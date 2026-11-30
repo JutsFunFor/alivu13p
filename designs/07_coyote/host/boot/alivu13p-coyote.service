@@ -1,0 +1,12 @@
+[Unit]
+Description=ALIVU13P Coyote card: driver and self-test
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/alivu13p-coyote/boot.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
