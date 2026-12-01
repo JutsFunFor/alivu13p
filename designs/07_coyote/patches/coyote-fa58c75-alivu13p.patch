@@ -631,6 +631,40 @@ index ba806a7..e83db02 100644
          .c3_ddr4_reset_n(c3_ddr4_reset_n),
          .c3_ddr4_dq(c3_ddr4_dq),
          .c3_ddr4_dqs_t(c3_ddr4_dqs_t),
+diff --git a/hw/templates/common/dynamic_top_tmplt.txt b/hw/templates/common/dynamic_top_tmplt.txt
+index 4c6fd09..3211c37 100644
+--- a/hw/templates/common/dynamic_top_tmplt.txt
++++ b/hw/templates/common/dynamic_top_tmplt.txt
+@@ -1121,6 +1121,16 @@ module design_dynamic_top #(
+ 	// USER 
+ 	// ================-----------------------------------------------------------------
+ {% for i in range(0, cnfg.n_reg) %}
++    // Dedicated static reset register per vFPGA: the partition-boundary reset net then loads only the
++    // reconfigurable partition. Sharing the shell's high-fanout reset net lets static loads reuse routing inside
++    // the partition, which the DFX router rejects (Constraints 18-4430).
++    (* DONT_TOUCH = "TRUE" *) logic vfpga_aresetn_q_{{ i }} = 1'b0;
++{% if cnfg.en_uclk %}
++    always_ff @(posedge uclk) vfpga_aresetn_q_{{ i }} <= uresetn;
++{% else %}
++    always_ff @(posedge aclk) vfpga_aresetn_q_{{ i }} <= aresetn;
++{% endif %}
++
+     design_user_wrapper_{{ i }} inst_user_wrapper_{{ i }} ( 
+         
+         // AXIL CTRL
+@@ -1340,10 +1350,10 @@ module design_dynamic_top #(
+ 
+ {% if cnfg.en_uclk %}
+         .aclk                   (uclk),
+-        .aresetn                (uresetn)
++        .aresetn                (vfpga_aresetn_q_{{ i }})
+ {% else %}
+         .aclk                   (aclk),
+-        .aresetn                (aresetn)
++        .aresetn                (vfpga_aresetn_q_{{ i }})
+ {% endif %}
+     );
+ 
 diff --git a/hw/templates/common/shell_top_tmplt.txt b/hw/templates/common/shell_top_tmplt.txt
 index fc1bd7d..927af94 100644
 --- a/hw/templates/common/shell_top_tmplt.txt
