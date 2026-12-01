@@ -23,6 +23,8 @@ What runs on the card today, from QSPI flash at every power-on:
 | `gen_constraints.py` | writes `hw/constraints/alivu13p/` from this repo's `xdc/` |
 | `host/boot/` | `alivu13p-coyote.service` + `boot.sh`: driver load and a DMA self-test at every boot |
 | `host/ddr_full/` | full card-memory test: writes, reads back and checks every address |
+| `hw_pr/` | shell with application-level partial reconfiguration (`EN_PR=1`): one vFPGA region on SLR2+SLR3, floorplan in `hw_pr/floorplans/` |
+| `host/rcnfg/` | `rcnfg shell <shell_top.bin>` / `rcnfg app <vfpga.bin> [vfid]`: reconfigure the card over PCIe at run time |
 
 ## Build
 
@@ -64,6 +66,33 @@ Run the memory test with hugepages reserved:
 echo 7000 | sudo tee /proc/sys/vm/nr_hugepages
 build/ddr_full 6016 4096        # huge pages, MiB of regular pages
 ```
+
+## Partial reconfiguration shell (`hw_pr/`, verified 2026-12-01)
+
+Built against the static checkpoint of the flashed image, so the running card takes it over PCIe without JTAG,
+reboot or driver reload:
+
+```sh
+cmake designs/07_coyote/hw_pr -DCYT_DIR=third_party/Coyote -DFDEV_NAME=alivu13p -DBUILD_SHELL=1 -DBUILD_STATIC=0 \
+      -DSTATIC_PATH=<dir with static_routed_locked_alivu13p.dcp> -DEN_XTERM=0 -DCOMP_CORES=12
+make project && make bitgen     # -> bitstreams/shell_top.bin, bitstreams/config_0/vfpga_c0_0.bin
+rcnfg shell bitstreams/shell_top.bin
+rcnfg app bitstreams/config_0/vfpga_c0_0.bin 0
+```
+
+| Test | Result |
+|---|---|
+| Timing (routed shell + vFPGA) | WNS +0.007 ns, WHS +0.010 ns, 0 pulse-width failures, 0 routing errors |
+| Shell swap over PCIe (`rcnfg shell`) | 907 ms |
+| vFPGA reload (`rcnfg app`) | 382 ms wall, 41 ms in the driver (decouple, ICAP, couple) |
+| Host stream loopback, before and after the vFPGA reload (1 MiB) | 5.55 GB/s, 185 µs |
+| Card DDR4 loopback (1 MiB) | 3.00 GB/s |
+
+The vFPGA region: about 585 k LUT, 840 RAMB36 and 400 URAM, a U around the DDR PHY column of SLR2/SLR3.
+
+DFX rule behind the patch's dynamic-layer change: a static net that feeds both the partition and static loads lets
+the router branch static loads off the partition's routing (`Constraints 18-4430` at bitstream time). Each vFPGA
+therefore gets its own reset register in the dynamic layer, so the boundary net loads only the partition.
 
 ## Driver changes against upstream (in the patch)
 
