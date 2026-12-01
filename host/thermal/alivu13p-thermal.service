@@ -1,5 +1,5 @@
 [Unit]
-Description=ALIVU13P FPGA thermal watchdog (JTAG SYSMON; warn 80 C, cooldown 90 C, silicon shutdown 97 C)
+Description=ALIVU13P FPGA thermal watchdog (JTAG SYSMON; warn 75 C, cooldown 82 C, silicon shutdown 85 C)
 After=network.target
 
 [Service]

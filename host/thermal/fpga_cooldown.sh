@@ -1,5 +1,5 @@
 #!/bin/bash
-# Called by tools/thermal_watch.tcl when the die passes 90 C: take the load off the FPGA.
+# Called by tools/thermal_watch.tcl when the die passes 82 C: take the load off the FPGA.
 # Unloads the drivers and removes the PCIe endpoint first -- deconfiguring a device the
 # kernel still has mapped ends in a machine check, not a clean error -- then loads the
 # smallest design in the repository (05_pcie_stream: a PCIe endpoint and one FIFO).
