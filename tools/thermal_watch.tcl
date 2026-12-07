@@ -19,6 +19,13 @@
 # Polls every 20 s. The JTAG target is closed between polls, and a poll is skipped while
 # /tmp/alivu13p-thermal.pause exists, so programming the device from another Vivado is not
 # disturbed: create that file before programming, delete it after.
+#
+# Vivado's hardware manager leaks memory on every poll (2026-12-07: 60 GB RSS after 30 h, ~11 MB
+# a poll), so the script exits after ALIVU13P_THERMAL_RECYCLE_S seconds (default 1800) and the
+# service (Restart=always) starts a fresh Vivado; the unit also caps the memory (MemoryMax) as a
+# backstop. The cooldown's disarmed state survives the restart in /tmp/alivu13p-thermal.disarmed,
+# so a die still above the re-arm level does not run the cooldown again after a recycle. The
+# silicon shutdown at 85 C does not depend on this process.
 
 if {$argc < 3} { puts "usage: -tclargs <jtag-target> <log.csv> <cooldown-script>"; exit 2 }
 set target   [lindex $argv 0]
@@ -30,6 +37,10 @@ set act_c  82.0
 set rearm_c 72.0
 set ot_c   85
 set ot_lower_c 72
+set disarmed /tmp/alivu13p-thermal.disarmed
+set recycle_s 1800
+if {[info exists ::env(ALIVU13P_THERMAL_RECYCLE_S)]} { set recycle_s $::env(ALIVU13P_THERMAL_RECYCLE_S) }
+set t_end [expr {[clock seconds] + $recycle_s}]
 
 proc stamp {} { clock format [clock seconds] -format "%Y-%m-%dT%H:%M:%S" }
 proc say {msg} { puts "[stamp] $msg"; flush stdout }
@@ -41,10 +52,11 @@ if {![file exists $logfile]} {
 
 open_hw_manager
 connect_hw_server -quiet
-set armed 1
+set armed [expr {![file exists $disarmed]}]
 say "watching $target: warn $warn_c C, cooldown $act_c C, silicon shutdown $ot_c C; log $logfile"
 
 while 1 {
+    if {[clock seconds] >= $t_end} { say "recycling Vivado after $recycle_s s (hardware-manager memory leak)"; exit 0 }
     if {[file exists $pause]} { after 20000; continue }
     set event ""
     if {[catch {
@@ -79,6 +91,7 @@ while 1 {
     }
     if {$t >= $act_c && $armed} {
         set armed 0
+        close [open $disarmed w]
         set event "cooldown"
         say "CRITICAL: FPGA at $t C >= $act_c C -- running $cooldown"
         file mkdir [file dirname $pause]; close [open $pause w]
@@ -89,6 +102,7 @@ while 1 {
         say "WARNING: FPGA at $t C (>= $warn_c C)"
     } elseif {$t < $rearm_c && !$armed} {
         set armed 1
+        file delete $disarmed
         set event "rearmed"
         say "FPGA back at $t C; cooldown re-armed"
     }
