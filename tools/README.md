@@ -11,6 +11,8 @@ vivado -nojournal -nolog -mode batch -source tools/<script>.tcl -tclargs <args>
 |---|---|---|
 | `jtag_scan.tcl` | — | lists every cable, the devices behind it, and their DONE status |
 | `program.tcl` | `<target> <file.bit> [file.ltx]` | programs a device and checks DONE |
+| `flash_program.tcl` | `<target> <file.bit> [boot]` | writes the configuration flash, optionally boots from it |
+| `pcie_guard.tcl` | — | sourced by the two scripts above: they refuse to run while a kernel driver is bound to the card |
 | `check_ddr4_bist.tcl` | `<target> <ddr4_cal.ltx>` | starts a fresh four-channel memory test; rejects stale results and returns nonzero on failure |
 | `check_ddr4_cal.tcl` | `<target>` | per-channel DDR4 calibration status |
 | `bitstream_info.py` | `<file.bit> ...` | what a bitstream says about itself: top module, exact part, build time, tool version |

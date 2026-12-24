@@ -23,6 +23,9 @@ set ltxfile [expr {$argc > 2 ? [file normalize [lindex $argv 2]] : ""}]
 
 if {![file exists $bitfile]} { puts "no such bitstream: $bitfile"; exit 2 }
 
+source [file join [file dirname [file normalize [info script]]] pcie_guard.tcl]
+require_pcie_detached
+
 # Default to the .ltx sitting next to the bitstream, since that is where the build
 # scripts here put it.
 if {$ltxfile eq ""} {

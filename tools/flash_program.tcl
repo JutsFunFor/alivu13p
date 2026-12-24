@@ -30,6 +30,9 @@ set part    mt25qu02g-spi-x1_x2_x4
 
 if {![file exists $bitfile]} { puts "no such bitstream: $bitfile"; exit 2 }
 
+source [file join [file dirname [file normalize [info script]]] pcie_guard.tcl]
+require_pcie_detached
+
 # Bitstream -> flash image. 256 MB is the whole device; the image starts at 0, where the
 # FPGA's configuration logic looks first.
 set mcs [file rootname $bitfile].mcs
