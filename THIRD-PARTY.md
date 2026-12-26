@@ -29,6 +29,13 @@ Additional dependencies are added as the designs that need them land. Anything d
 from Alex Forencich's `verilog-ethernet` / `verilog-pcie` family is MIT and will be
 pulled as a submodule rather than copied, so upstream history and licence stay intact.
 
+## Fetched by a setup script, with a patch kept here
+
+| Design | Upstream | Licence | What the patch holds |
+|---|---|---|---|
+| `designs/07_coyote` | [fpgasystems/Coyote](https://github.com/fpgasystems/Coyote) at `fa58c75` | see its own `LICENSE.md` | a device target for this board, driver fixes |
+| `designs/09_corundum` | [corundum/corundum](https://github.com/corundum/corundum) at `1ca0151b` | BSD-2-Clause-Views, headers retained | a board port made from the Alveo U200/U250 one, driver changes for kernel 6.8 |
+
 ## Board vendor reference material
 
 `xdc/ddr4_c[0-3].xdc` are derived from the ALIVU13P board vendor's own Vivado reference

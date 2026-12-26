@@ -17,9 +17,12 @@ failure.
 | 🚫 | Not testable with available hardware |
 | ❌ | Not started |
 
-Toolchain: **Vivado 2025.2**, part `xcvu13p-fhgb2104-2L-e`, host kernel 6.8.0-138.
+Toolchain: **Vivado 2025.2**, part `xcvu13p-fhgb2104-2L-e`, host kernel 6.8.0-138 and -163.
 
-Test hardware on hand: one Xilinx Platform Cable USB II, one passive QSFP28 DAC cable.
+Test hardware on hand: a JTAG cable, two passive QSFP28 DAC cables.
+
+Every design can be tested on the card with one command, `tools/hw_regress.py`, which loads it, runs its
+test and keeps a record with the bitstream's SHA-256.
 
 Latest: [DDR4 and PCIe validation after warm reboot](docs/validation-2026-09-17.md).
 
@@ -29,7 +32,7 @@ Latest: [DDR4 and PCIe validation after warm reboot](docs/validation-2026-09-17.
 |---|---|---|---|
 | QSFP28 GTY refclk map (both cages) | ✅ | `designs/03_qsfp_ibert` | 161.13 MHz measured on `MGTREFCLK0` of banks 233 and 229 |
 | `MGTREFCLK1`, both banks | ✅ | `designs/03_qsfp_ibert` | measured dead — no oscillator routed. Do not select |
-| QSFP28 8-lane link @ 12.89 Gbps | ⚙️ | `designs/03_qsfp_ibert` | builds and writes `.ltx`; eye/BER not yet run on hardware |
+| QSFP28 transceivers, 8 lanes @ 12.89 Gb/s | ✅ | `designs/03_qsfp_ibert` | PRBS-31, 2.6 × 10¹¹ bits a lane, no bit errors, near-end PMA loopback (2026-12-26, `tools/check_ibert.tcl`). This proves transceivers, PLLs and clocks. A cable between the cages is not tested with this design |
 | QSFP module control (ResetL/LPMode) | ⚙️ | `designs/03_qsfp_ibert` | driven as real ports — ResetL high, LPMode low |
 | Optical / AOC modules | 🚫 | — | only a passive DAC is available. DACs link regardless of ResetL, so the module-control path cannot be proven here |
 | System clock 100 MHz (AY23/BA23) | ✅ | `designs/03_qsfp_ibert` | drives the IBERT debug hub; design builds and meets timing |
@@ -40,7 +43,7 @@ Latest: [DDR4 and PCIe validation after warm reboot](docs/validation-2026-09-17.
 | PCIe PERST | ✅ | `xdc/pcie.xdc` | `AR26` is the device's own `PERSTN0` pin — named by the silicon, not chosen from general-purpose pins. I/O standard still asserted rather than measured; enumeration is its test |
 | PCIe lane mapping | ✅ | `designs/01_golden_pcie` | confirmed twice over: the pin table is internally consistent (every lane's RX and TX on one channel, no gaps), and with the lane pins left **unconstrained** the tool independently placed the endpoint on exactly those channels — `X1Y16..X1Y31` at `PCIE40E4_X0Y1` |
 | PCIe link LED (`BD20`) | ⚙️ | `designs/01_golden_pcie` | driven from `user_lnk_up`; not yet observed lit |
-| Reference-clock probe | ✅ | `designs/00_clk_probe` | 12 candidates measured at once; 4 known-state controls all read as predicted. WNS +7.109 ns, 0 critical warnings |
+| Reference-clock probe | ✅ | `designs/00_clk_probe` | 12 candidates measured at once; 4 known-state controls all read as predicted, again on 2026-12-26 with `tools/check_clk_probe.tcl`: 100.0013 MHz on both PCIe references, 161.132 and 161.135 MHz on the cages |
 | BRAM over DMA | ✅ | `designs/01_golden_pcie` | 64 KiB random roundtrip, unaligned transfers and address isolation pass (2026-09-17) |
 | URAM over DMA | ✅ | `designs/01_golden_pcie` | 64 KiB random roundtrip, unaligned transfers and address isolation pass; synthesis confirms 8 URAM primitives (2026-09-17) |
 | DDR4 channels 0-3 calibrate | ✅ | vendor reference bitstream | all 4 MIGs: `CALIBRATION_FAIL.STATUS=FALSE`, stage `NONE`, 15 stages PASS / 12 SKIP, "No errors detected during calibration" (2026-09-17) |
@@ -51,24 +54,24 @@ Latest: [DDR4 and PCIe validation after warm reboot](docs/validation-2026-09-17.
 | DDR4 calibration readout | ✅ | Hardware Manager | `get_hw_migs` reports all 4 cores and per-stage status over JTAG, with no `.ltx` required |
 | AXI-Lite GPIO / user LEDs | ⚠️ | `designs/01_golden_pcie` | GPIO data readback and walking bits pass from host (2026-09-17); physical LED illumination still needs visual confirmation |
 | User interrupts | ✅ | `designs/01_golden_pcie` | Host asserts GPIO channel 2, receives MSI through `/dev/xdma0_events_0`, then deasserts request (2026-09-17) |
-| PCIe DMA to DDR4 | ⚠️ | `designs/04_pcie_ddr4` | **Run on hardware 2026-11-06, Gen3 x8 slot.** Calibrates (`0xD4010105`). 21 sparse 4 KiB windows across 4 GiB (all high address bits, last page) and 64 MiB bulk round-trip with zero mismatches. **Defect:** any H2C or C2H transfer touching `0x0-0x3F` hangs the engine (BUSY, 0 descriptors), even 64 B; `0x40` and up work. `host/test_pcie_ddr4.py` therefore fails on its first write. Root cause not yet found (needs ILA); `02_ddr4_cal` passes BIST on the same memory, so this is design 04's MIG/ECC configuration or integration |
-| DDR4 ECC | ⚠️ | `designs/04_pcie_ddr4` | 72-bit interface, ECC enabled and both interrupt classes armed by an on-chip AXI-Lite sequencer. **On hardware the ECC-event bit latches** (`0xD4010107`): once after a read at `0x0`, and again during a 64 MiB test that read only previously written data. MIG ECC counters are not host-visible, so correctable vs. uncorrectable is unknown |
+| PCIe DMA to DDR4 | ✅ | `designs/04_pcie_ddr4` | All 4 GiB of channel 1 written and read back identical over PCIe, no ECC events (2026-12-26, Gen3 x8 slot). The hang at address 0, open since 2026-11-06, is found and fixed: Vivado gives a crossbar with one target a second, unconnected output, and that one took exactly address 0. An analyser on both sides showed the address going in and never coming out |
+| DDR4 ECC | ✅ | `designs/04_pcie_ddr4` | The ECC event that latched on earlier runs was right: a partial write into memory that was never written makes the controller read a word with random check bits. Unaligned buffers in the PC cause such writes too. The host code now sends whole words from an aligned buffer and the test fills the memory first; after that no event in 4 GiB (2026-12-26) |
 | PCIe AXI-Stream packets | ✅ | `designs/05_pcie_stream` | H2C into a 64 KiB stream FIFO and back out on C2H, keeping TLAST and TKEEP. Builds clean (WNS +0.185 ns, WHS +0.010 ns). **Passes on hardware 2026-11-07** (Gen3 x8): identity `0x53540101`; `host/test_pcie_stream.py` 64 packets / 11,781,368 bytes, exact lengths and payloads |
-| QSFP module I2C | ⚙️ | `designs/06_board_mgmt` | one AXI IIC per cage at 100 kHz, host-driven over the BAR. Builds clean; no module EEPROM read yet |
-| QSFP module presence / IntL | ⚙️ | `designs/06_board_mgmt` | `ModPrsL` and `IntL` synchronized into a GPIO input channel. Self-checking against I2C: a cage that reports empty must also be silent at address 0x50 |
-| QSFP ResetL / LPMode defaults | ⚙️ | `designs/06_board_mgmt` | sideband GPIO resets to `0x05` — both `ResetL` high, both `LPMode` low — at configuration, with no host software involved |
-| XVC (JTAG over PCIe) | ⚙️ | `designs/01_golden_pcie` | debug bridge at `0x0004_0000`, which is already the driver's default `xvc_bar_offset` |
-| QSPI flash | ⚙️ | `designs/06_board_mgmt` | needs no pin constraints — the config bank is fixed and `axi_quad_spi` reaches it through `STARTUPE3`. The part is still unidentified, but there is now a design that asks it: a JEDEC ID read over the BAR. That also tests the `SPI_32BIT_ADDR` assumption in `xdc/bitstream.xdc`, which nothing had checked |
+| QSFP module I2C | ✅ | `designs/06_board_mgmt` | both cages answer at `0x50` with their cable's identity: QSFP28, 1 m passive copper (2026-12-26). First run found a bug in `host/alivu13p/axilite.py`: one register write reached the card as five |
+| QSFP module presence / IntL | ✅ | `designs/06_board_mgmt` | `ModPrsL` low on both cages with cables seated, and the same cages answer on I2C (2026-12-26). Pulling a cable while watching has not been done |
+| QSFP ResetL / LPMode defaults | ✅ | `designs/06_board_mgmt` | sideband reads back `0x05` right after configuration: both `ResetL` high, both `LPMode` low (2026-12-26) |
+| XVC (JTAG over PCIe) | ⚠️ | `designs/01_golden_pcie` | debug bridge at `0x0004_0000`, the driver's default `xvc_bar_offset`. **Tried on 2026-12-26 and no debug core was found through it**; use a JTAG cable |
+| QSPI flash | ✅ | `designs/06_board_mgmt` | JEDEC ID `20 BB 22` read over PCIe through `STARTUPE3`: Micron MT25QU, 2 Gbit (2026-12-26). The first three clocks after configuration are swallowed, so the host sends spare ones before the first command |
 | BARs behind a shared PCIe switch | ✅ | `host/pcie_realloc.py` | Behind a PLX PEX 8747 whose firmware-sized window was used up by a Wi-Fi card, the endpoint enumerated with **no BARs**, and no amount of `rescan` fixes that. `pcie_realloc.py` removes the root port's subtree and rescans through the bridge-resize path, then parks any switch BAR the kernel left unassigned but still decoding (it shadowed BAR0: user-BAR reads returned the switch's ID `0x874710b5`). No reboot. `pcie_bringup.sh rescan` now fails when BARs are missing instead of printing OK (2026-11-06) |
 | Repeated secondary bus reset | ⚠️ | — | After three `/sys/.../reset` (bus) cycles the link stayed down (x0) with the FPGA still configured. Reprogram over JTAG and rescan to recover; do not use bus reset as a routine DMA-engine reset |
 | XDMA driver build on kernel 6.8 | ✅ | `third_party/dma_ip_drivers` | builds clean **unpatched** on 6.8.0-138 (2026-09-17). Current upstream already carries the 6.3/6.4 guards; no patch needed |
 | Main board I2C | ❓ | — | genuinely unknown. The assignment in circulation points at cage 1's I2C pins with SCL/SDA swapped; see [docs/board-facts.md](docs/board-facts.md) |
 | Board pin assignments | ✅ | `xdc/` | 534 assignments checked against the device package database — existence, role, collisions, bank voltage, differential pairing, transceiver lane consistency. Runs in CI |
-| Coyote v2 (static + shell) | ✅ | `designs/07_coyote` | static layer + example-01 shell boot from QSPI flash at power-on; enumerates Gen3 x8 with all three BARs after a cold boot; driver + DMA self-test at every boot pass (host 3.7–4.2 GB/s, card 3.0 GB/s) (2026-11-30) |
-| Card DDR4 through Coyote, 16 GB | ✅ | `designs/07_coyote` | `ddr_full`: 15.75 GiB (every address the driver hands out) written and read back identical, offload 1.48 GB/s / sync 2.00 GB/s; needed two driver fixes (4 GiB address wrap, kernel spin), now in the patch (2026-11-30) |
+| Coyote v2 (static + shell) | ✅ | `designs/07_coyote` | static layer + example-01 shell boot from QSPI flash at power-on; enumerates Gen3 x8 with all three BARs; driver + DMA self-test. Repeated 2026-12-26: about 25 swaps of shell and application over PCIe. In the first of them the loopback that followed did not end within 30 s; it did not happen again |
+| Card DDR4 through Coyote, 16 GB | ✅ | `designs/07_coyote` | `ddr_full 6016 4096`: 15.75 GiB (every address the driver hands out) written and read back identical, offload 1.24-1.48 GB/s, sync 1.54-2.00 GB/s (2026-11-30 and 2026-12-26) |
 | QSPI flash boot | ✅ | `tools/flash_program.tcl` | MT25QU02G, JEDEC `20 BB 22`; Coyote image written, verified, boots DONE=1 at power-on (2026-11-29) |
 | Coyote RDMA / 100G (CMAC) shell | ⚙️ | `designs/07_coyote` | builds to routing; not timing-closed (WNS −0.73 ns mid-route). Vivado 2025.2 segfaults in `opt_design` BUFG optimisation on it |
-| 100G NIC | ❌ | — | separate repository, not yet started |
+| 100G Ethernet NIC | ✅ | `designs/09_corundum` | Corundum `1ca0151b` on both cages: timing met, driver loads on kernel 6.8.0-163, PCIe Gen3 x8. In near-end loopback 8.6 million frames of 64 to 9014 bytes arrived on the two ports, none with wrong contents (2026-12-26, `host/test_nic.sh`). Sent 40 Gb/s, received 17 Gb/s with 9014-byte frames on a PC that was busy with other work: a lower bound, not the card's limit. **Not tested:** traffic through a cable |
 
 ## What is established, and how
 
