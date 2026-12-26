@@ -111,9 +111,11 @@ to QSPI so the card configures at power-on. See
 
 ## Have one of these cards?
 
-Open an issue with what you see. Reports from other boards are the most useful thing you can add: a different
-flash, a PC slot with all 16 lanes, optical modules, a dead memory channel. The output of `tools/hw_regress.py`
-says most of it.
+[Send a board report](https://github.com/JutsFunFor/alivu13p/issues/new?template=board-report.yml). Reports from other
+boards are the most useful thing you can add: a different flash, a PC slot with all 16 lanes, optical modules, a dead
+memory channel. The output of `tools/hw_regress.py` says most of it.
+
+For a question, or to show what your card does, use the [discussions](https://github.com/JutsFunFor/alivu13p/discussions).
 
 ## Licence
 
