@@ -1,0 +1,59 @@
+name: Board report
+description: What your card did, whether it worked or not. This is the most useful thing you can add.
+title: "Board report: "
+labels: ["board report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in what you know and skip the rest. Please leave out serial numbers that you want to keep private.
+  - type: input
+    id: card
+    attributes:
+      label: Card
+      description: What is printed on the board and on the FPGA.
+      placeholder: ALIVU13P, XCVU13P-FHGB2104
+    validations:
+      required: true
+  - type: dropdown
+    id: tried
+    attributes:
+      label: Which designs did you try?
+      multiple: true
+      options:
+        - 00_clk_probe
+        - 01_golden_pcie
+        - 02_ddr4_cal
+        - 03_qsfp_ibert
+        - 04_pcie_ddr4
+        - 05_pcie_stream
+        - 06_board_mgmt
+        - 07_coyote
+        - 09_corundum
+        - none yet
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      description: What worked, what did not, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: record
+    attributes:
+      label: Output of tools/hw_regress.py
+      description: Paste it as it is. It says which bitstreams ran and what each test found.
+      render: text
+  - type: input
+    id: slot
+    attributes:
+      label: PC and slot
+      description: The PCIe speed and width that the card got, if you know them.
+      placeholder: 8.0 GT/s x16
+  - type: input
+    id: tools
+    attributes:
+      label: Vivado version and Linux kernel
+      placeholder: Vivado 2025.2, kernel 6.8
