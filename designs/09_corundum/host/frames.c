@@ -61,7 +61,7 @@ static void *sender(void *arg) {
 }
 
 static void *receiver(void *arg) {
-    int s = open_on(rx_if, TYPE), fan = 77 | PACKET_FANOUT_LB << 16, room = 256 << 20, words = (bytes - 14 - 16) / 8;
+    int s = open_on(rx_if, TYPE), fan = (rx_if & 0xffff) | PACKET_FANOUT_LB << 16, room = 256 << 20, words = (bytes - 14 - 16) / 8;
     if (setsockopt(s, SOL_PACKET, PACKET_FANOUT, &fan, sizeof fan)) die("fanout");
     setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &room, sizeof room);
     int ignore = 1; setsockopt(s, SOL_PACKET, PACKET_IGNORE_OUTGOING, &ignore, sizeof ignore);

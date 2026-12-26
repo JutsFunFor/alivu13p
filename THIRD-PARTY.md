@@ -35,6 +35,7 @@ pulled as a submodule rather than copied, so upstream history and licence stay i
 |---|---|---|---|
 | `designs/07_coyote` | [fpgasystems/Coyote](https://github.com/fpgasystems/Coyote) at `fa58c75` | see its own `LICENSE.md` | a device target for this board, driver fixes |
 | `designs/09_corundum` | [corundum/corundum](https://github.com/corundum/corundum) at `1ca0151b` | BSD-2-Clause-Views, headers retained | a board port made from the Alveo U200/U250 one, driver changes for kernel 6.8 |
+| `designs/12_taxi` | [fpganinja/taxi](https://github.com/fpganinja/taxi) at `cc70b27` | CERN-OHL-S-2.0; files for boards MIT, headers retained | a board port made from the Alveo U200/U250 one, registers between dies, the loopback connection |
 
 ## Board vendor reference material
 

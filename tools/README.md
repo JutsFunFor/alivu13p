@@ -15,6 +15,7 @@ vivado -nojournal -nolog -mode batch -source tools/<script>.tcl -tclargs <args>
 | `pcie_guard.tcl` | — | sourced by the two scripts above: they refuse to run while a kernel driver is bound to the card |
 | `check_ddr4_bist.tcl` | `<target> <ddr4_cal.ltx>` | starts a fresh four-channel memory test; rejects stale results and returns nonzero on failure |
 | `check_ddr4_cal.tcl` | `<target>` | per-channel DDR4 calibration status |
+| `check_crossings.tcl` | `<placed or routed .dcp> [cdc report]` | lists late paths, risky paths between the four dies, and critical clock crossings; run it after placement, before the router |
 | `bitstream_info.py` | `<file.bit> ...` | what a bitstream says about itself: top module, exact part, build time, tool version |
 | `release.py` | `--tag <tag> [--dry-run]` | publish the built bitstreams as a GitHub release |
 

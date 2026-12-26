@@ -11,6 +11,7 @@ Every "works" on this page was measured on the real card, and the record says ho
 | | What it does | Measured on the card |
 |---|---|---|
 | 🌐 [**Corundum 100G network card**](designs/09_corundum) | The open-source NIC on both QSFP28 cages, with a Linux driver for kernel 6.8 | 8.6 million frames through both ports in internal loopback, none wrong |
+| 🔌 [**Eight 25G network ports**](designs/12_taxi) | The next Corundum: one card, eight network cards in Linux, and Ethernet logic that needs no licence. Also with 8 × 10G | 13 million frames through all eight ports in internal loopback, none wrong |
 | 🐺 [**Coyote v2**](designs/07_coyote) | ETH Zürich's FPGA operating system: swap the logic over PCIe while the PC runs | new shell in 1.3 s, new app in 0.5 s; 15.75 GiB of DDR4 written and read back |
 
 And the building blocks, one interface each, small enough to read in an evening:

@@ -139,3 +139,13 @@ reach.
 
 The XDMA driver's `xvc_bar_offset` parameter must match where the debug bridge sits in
 the AXI-Lite map; its default is `0x40000`.
+
+## DMA that never starts: straddling
+
+With a 512-bit interface, the PCIe block can put several packets into one clock cycle ("straddling"). On the reply
+channel it then keeps `tlast` low, and a DMA engine that waits for `tlast` hangs on its first read. The card still
+enumerates and its registers work, so it looks like a driver fault: no interrupts, no completions, no PCIe errors.
+
+Vivado 2025.2 starts with straddling on for replies (RC), and turns it on for requests (RQ) when `pcie_blk_locn` moves
+the block to this card's position, without a message. If your DMA engine does not support it, switch all four channels
+off **after** every other setting, and read them back, as [`designs/12_taxi`](../designs/12_taxi) does in its `config.tcl`.

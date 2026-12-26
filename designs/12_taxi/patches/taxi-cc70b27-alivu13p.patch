@@ -1,0 +1,1981 @@
+diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile
+new file mode 100644
+index 0000000..2be6177
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile
+@@ -0,0 +1,58 @@
++# SPDX-License-Identifier: MIT
++#
++# Copyright (c) 2025-2026 FPGA Ninja, LLC
++#
++# Authors:
++# - Alex Forencich
++#
++
++# FPGA settings
++FPGA_PART = xcvu13p-fhgb2104-2L-e
++FPGA_TOP = fpga
++FPGA_ARCH = virtexuplus
++
++RTL_DIR = ../rtl
++LIB_DIR = ../lib
++TAXI_SRC_DIR = $(LIB_DIR)/taxi/src
++
++# Files for synthesis
++SYN_FILES = $(RTL_DIR)/fpga_alivu13p.sv
++SYN_FILES += $(RTL_DIR)/gt_loopback.sv
++SYN_FILES += $(RTL_DIR)/fpga_core.sv
++SYN_FILES += $(TAXI_SRC_DIR)/cndm/rtl/cndm_micro_pcie_us.f
++SYN_FILES += $(TAXI_SRC_DIR)/eth/rtl/us/taxi_eth_mac_25g_us.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_if_uart.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_switch.sv
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_mod_apb.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_mod_stats.f
++SYN_FILES += $(TAXI_SRC_DIR)/axis/rtl/taxi_axis_async_fifo.f
++SYN_FILES += $(TAXI_SRC_DIR)/sync/rtl/taxi_sync_reset.sv
++SYN_FILES += $(TAXI_SRC_DIR)/sync/rtl/taxi_sync_signal.sv
++SYN_FILES += $(TAXI_SRC_DIR)/io/rtl/taxi_debounce_switch.sv
++SYN_FILES += $(TAXI_SRC_DIR)/pyrite/rtl/pyrite_pcie_us_vpd_qspi.f
++
++# XDC files
++# Pins: copies of this board's xdc/, made by designs/12_taxi/setup.sh
++XDC_FILES += ../syn/ALIVU13P/pcie.xdc
++XDC_FILES += ../syn/ALIVU13P/qsfp_gty.xdc
++XDC_FILES += ../syn/ALIVU13P/qsfp_sideband.xdc
++XDC_FILES += ../syn/ALIVU13P/led.xdc
++XDC_FILES += ../syn/ALIVU13P/bitstream.xdc
++XDC_FILES += ../syn/ALIVU13P/board.xdc
++XDC_FILES += $(TAXI_SRC_DIR)/eth/syn/vivado/taxi_eth_mac_fifo.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/axis/syn/vivado/taxi_axis_async_fifo.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_leaf.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_phc_regs.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_rel2tod.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/sync/syn/vivado/taxi_sync_reset.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/sync/syn/vivado/taxi_sync_signal.tcl
++
++# IP
++IP_TCL_FILES = ../ip/pcie4_uscale_plus_0.tcl
++IP_TCL_FILES += ../ip/vio_loopback.tcl
++IP_TCL_FILES += $(TAXI_SRC_DIR)/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_161.tcl
++
++# Configuration
++CONFIG_TCL_FILES = ./config.tcl
++
++include ../common/vivado.mk
+diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/config.tcl b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/config.tcl
+new file mode 100644
+index 0000000..82138e1
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/config.tcl
+@@ -0,0 +1,152 @@
++# SPDX-License-Identifier: MIT
++#
++# Copyright (c) 2025-2026 FPGA Ninja, LLC
++#
++# Authors:
++# - Alex Forencich
++#
++
++set params [dict create]
++
++# collect build information
++set build_date [clock seconds]
++set git_hash 00000000
++set git_tag ""
++
++if { [catch {set git_hash [exec git rev-parse --short=8 HEAD]}] } {
++    puts "Error running git or project not under version control"
++}
++
++if { [catch {set git_tag [exec git describe --tags HEAD]}] } {
++    puts "Error running git, project not under version control, or no tag found"
++}
++
++puts "Build date: ${build_date}"
++puts "Git hash: ${git_hash}"
++puts "Git tag: ${git_tag}"
++
++if { ! [regsub {^.*(\d+\.\d+\.\d+([\.-]\d+)?).*$} $git_tag {\1} tag_ver ] } {
++    puts "Failed to extract version from git tag"
++    set tag_ver 0.0.1
++}
++
++puts "Tag version: ${tag_ver}"
++
++# FW and board IDs
++set fpga_id [expr 0x4B57093]
++set fw_id [expr 0x0000C001]
++set fw_ver $tag_ver
++set board_vendor_id [expr 0x1234]
++set board_device_id [expr 0xa13b]
++set board_ver 1.0
++set release_info [expr 0x00000000]
++
++# PCIe IDs
++set pcie_vendor_id [expr 0x1234]
++set pcie_device_id [expr 0xC001]
++set pcie_class_code [expr 0x020000]
++set pcie_revision_id [expr 0x00]
++set pcie_subsystem_device_id $board_device_id
++set pcie_subsystem_vendor_id $board_vendor_id
++
++# FW ID
++dict set params FPGA_ID [format "32'h%08x" $fpga_id]
++dict set params FW_ID [format "32'h%08x" $fw_id]
++dict set params FW_VER [format "32'h%03x%02x%03x" {*}[split $fw_ver .-] 0 0 0]
++dict set params BOARD_ID [format "32'h%04x%04x" $board_vendor_id $board_device_id]
++dict set params BOARD_VER [format "32'h%03x%02x%03x" {*}[split $board_ver .-] 0 0 0]
++dict set params BUILD_DATE "32'd${build_date}"
++dict set params GIT_HASH "32'h${git_hash}"
++dict set params RELEASE_INFO [format "32'h%08x" $release_info]
++
++# PTP configuration
++dict set params PTP_TS_EN "1"
++
++# AXI lite interface configuration (control)
++dict set params AXIL_CTRL_DATA_W "32"
++dict set params AXIL_CTRL_ADDR_W "24"
++
++# MAC configuration
++dict set params CFG_LOW_LATENCY "1"
++dict set params COMBINED_MAC_PCS "1"
++dict set params MAC_DATA_W "64"
++
++# PCIe IP core settings
++set pcie [get_ips pcie4_uscale_plus_0]
++
++# the edge connector's lanes end at the lower of the two PCIe blocks in this die
++set_property CONFIG.pcie_blk_locn {X0Y1} $pcie
++
++# configure BAR settings
++proc configure_bar {pcie pf bar aperture} {
++    set size_list {Bytes Kilobytes Megabytes Gigabytes Terabytes Petabytes Exabytes}
++    for { set i 0 } { $i < [llength $size_list] } { incr i } {
++        set scale [lindex $size_list $i]
++
++        if {$aperture > 0 && $aperture < ($i+1)*10} {
++            set size [expr 1 << $aperture - ($i*10)]
++
++            puts "${pcie} PF${pf} BAR${bar}: aperture ${aperture} bits ($size $scale)"
++
++            set pcie_config [dict create]
++
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_enabled" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_type" {Memory}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_64bit" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_prefetchable" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_scale" $scale
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_size" $size
++
++            set_property -dict $pcie_config $pcie
++
++            return
++        }
++    }
++    puts "${pcie} PF${pf} BAR${bar}: disabled"
++    set_property "CONFIG.pf${pf}_bar${bar}_enabled" {false} $pcie
++}
++
++# Control BAR (BAR 0)
++configure_bar $pcie 0 0 [dict get $params AXIL_CTRL_ADDR_W]
++
++# PCIe IP core configuration
++set pcie_config [dict create]
++
++# PCIe IDs
++dict set pcie_config "CONFIG.vendor_id" [format "%04x" $pcie_vendor_id]
++dict set pcie_config "CONFIG.PF0_DEVICE_ID" [format "%04x" $pcie_device_id]
++dict set pcie_config "CONFIG.PF0_CLASS_CODE" [format "%06x" $pcie_class_code]
++# Vivado 2025.2 takes the class from these three, not from PF0_CLASS_CODE
++dict set pcie_config "CONFIG.pf0_class_code_base" {02}
++dict set pcie_config "CONFIG.pf0_class_code_sub" {00}
++dict set pcie_config "CONFIG.pf0_class_code_interface" {00}
++dict set pcie_config "CONFIG.PF0_REVISION_ID" [format "%02x" $pcie_revision_id]
++dict set pcie_config "CONFIG.PF0_SUBSYSTEM_VENDOR_ID" [format "%04x" $pcie_subsystem_vendor_id]
++dict set pcie_config "CONFIG.PF0_SUBSYSTEM_ID" [format "%04x" $pcie_subsystem_device_id]
++
++# MSI
++dict set pcie_config "CONFIG.pf0_msi_enabled" {true}
++
++set_property -dict $pcie_config $pcie
++
++# One packet in each clock cycle: the DMA engine needs it. Vivado 2025.2 starts with straddling on for RC, where tlast
++# then stays low, and pcie_blk_locn above turns it on for RQ, without a message. So this comes last, and is checked.
++foreach channel {RC RQ CQ CC} {
++    set_property CONFIG.AXISTEN_IF_EXT_512_${channel}_STRADDLE {false} $pcie
++}
++foreach channel {RC RQ CQ CC} {
++    if {[get_property CONFIG.AXISTEN_IF_EXT_512_${channel}_STRADDLE $pcie]} {
++        error "PCIe: straddling is still on for $channel; the DMA engine would hang"
++    }
++}
++
++# apply parameters to top-level
++set param_list {}
++dict for {name value} $params {
++    lappend param_list $name=$value
++}
++
++set_property generic $param_list [get_filesets sources_1]
++
++# more effort for timing: this design crosses three dies
++set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile
+new file mode 100644
+index 0000000..0d33192
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile
+@@ -0,0 +1,58 @@
++# SPDX-License-Identifier: MIT
++#
++# Copyright (c) 2025-2026 FPGA Ninja, LLC
++#
++# Authors:
++# - Alex Forencich
++#
++
++# FPGA settings
++FPGA_PART = xcvu13p-fhgb2104-2L-e
++FPGA_TOP = fpga
++FPGA_ARCH = virtexuplus
++
++RTL_DIR = ../rtl
++LIB_DIR = ../lib
++TAXI_SRC_DIR = $(LIB_DIR)/taxi/src
++
++# Files for synthesis
++SYN_FILES = $(RTL_DIR)/fpga_alivu13p.sv
++SYN_FILES += $(RTL_DIR)/gt_loopback.sv
++SYN_FILES += $(RTL_DIR)/fpga_core.sv
++SYN_FILES += $(TAXI_SRC_DIR)/cndm/rtl/cndm_micro_pcie_us.f
++SYN_FILES += $(TAXI_SRC_DIR)/eth/rtl/us/taxi_eth_mac_25g_us.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_if_uart.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_switch.sv
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_mod_apb.f
++SYN_FILES += $(TAXI_SRC_DIR)/xfcp/rtl/taxi_xfcp_mod_stats.f
++SYN_FILES += $(TAXI_SRC_DIR)/axis/rtl/taxi_axis_async_fifo.f
++SYN_FILES += $(TAXI_SRC_DIR)/sync/rtl/taxi_sync_reset.sv
++SYN_FILES += $(TAXI_SRC_DIR)/sync/rtl/taxi_sync_signal.sv
++SYN_FILES += $(TAXI_SRC_DIR)/io/rtl/taxi_debounce_switch.sv
++SYN_FILES += $(TAXI_SRC_DIR)/pyrite/rtl/pyrite_pcie_us_vpd_qspi.f
++
++# XDC files
++# Pins: copies of this board's xdc/, made by designs/12_taxi/setup.sh
++XDC_FILES += ../syn/ALIVU13P/pcie.xdc
++XDC_FILES += ../syn/ALIVU13P/qsfp_gty.xdc
++XDC_FILES += ../syn/ALIVU13P/qsfp_sideband.xdc
++XDC_FILES += ../syn/ALIVU13P/led.xdc
++XDC_FILES += ../syn/ALIVU13P/bitstream.xdc
++XDC_FILES += ../syn/ALIVU13P/board.xdc
++XDC_FILES += $(TAXI_SRC_DIR)/eth/syn/vivado/taxi_eth_mac_fifo.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/axis/syn/vivado/taxi_axis_async_fifo.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_leaf.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_phc_regs.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/ptp/syn/vivado/taxi_ptp_td_rel2tod.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/sync/syn/vivado/taxi_sync_reset.tcl
++XDC_FILES += $(TAXI_SRC_DIR)/sync/syn/vivado/taxi_sync_signal.tcl
++
++# IP
++IP_TCL_FILES = ../ip/pcie4_uscale_plus_0.tcl
++IP_TCL_FILES += ../ip/vio_loopback.tcl
++IP_TCL_FILES += $(TAXI_SRC_DIR)/eth/rtl/us/taxi_eth_phy_10g_us_gty_161.tcl
++
++# Configuration
++CONFIG_TCL_FILES = ./config.tcl
++
++include ../common/vivado.mk
+diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/config.tcl b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/config.tcl
+new file mode 100644
+index 0000000..bdcf3b8
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/config.tcl
+@@ -0,0 +1,152 @@
++# SPDX-License-Identifier: MIT
++#
++# Copyright (c) 2025-2026 FPGA Ninja, LLC
++#
++# Authors:
++# - Alex Forencich
++#
++
++set params [dict create]
++
++# collect build information
++set build_date [clock seconds]
++set git_hash 00000000
++set git_tag ""
++
++if { [catch {set git_hash [exec git rev-parse --short=8 HEAD]}] } {
++    puts "Error running git or project not under version control"
++}
++
++if { [catch {set git_tag [exec git describe --tags HEAD]}] } {
++    puts "Error running git, project not under version control, or no tag found"
++}
++
++puts "Build date: ${build_date}"
++puts "Git hash: ${git_hash}"
++puts "Git tag: ${git_tag}"
++
++if { ! [regsub {^.*(\d+\.\d+\.\d+([\.-]\d+)?).*$} $git_tag {\1} tag_ver ] } {
++    puts "Failed to extract version from git tag"
++    set tag_ver 0.0.1
++}
++
++puts "Tag version: ${tag_ver}"
++
++# FW and board IDs
++set fpga_id [expr 0x4B57093]
++set fw_id [expr 0x0000C001]
++set fw_ver $tag_ver
++set board_vendor_id [expr 0x1234]
++set board_device_id [expr 0xa13b]
++set board_ver 1.0
++set release_info [expr 0x00000000]
++
++# PCIe IDs
++set pcie_vendor_id [expr 0x1234]
++set pcie_device_id [expr 0xC001]
++set pcie_class_code [expr 0x020000]
++set pcie_revision_id [expr 0x00]
++set pcie_subsystem_device_id $board_device_id
++set pcie_subsystem_vendor_id $board_vendor_id
++
++# FW ID
++dict set params FPGA_ID [format "32'h%08x" $fpga_id]
++dict set params FW_ID [format "32'h%08x" $fw_id]
++dict set params FW_VER [format "32'h%03x%02x%03x" {*}[split $fw_ver .-] 0 0 0]
++dict set params BOARD_ID [format "32'h%04x%04x" $board_vendor_id $board_device_id]
++dict set params BOARD_VER [format "32'h%03x%02x%03x" {*}[split $board_ver .-] 0 0 0]
++dict set params BUILD_DATE "32'd${build_date}"
++dict set params GIT_HASH "32'h${git_hash}"
++dict set params RELEASE_INFO [format "32'h%08x" $release_info]
++
++# PTP configuration
++dict set params PTP_TS_EN "1"
++
++# AXI lite interface configuration (control)
++dict set params AXIL_CTRL_DATA_W "32"
++dict set params AXIL_CTRL_ADDR_W "24"
++
++# MAC configuration
++dict set params CFG_LOW_LATENCY "1"
++dict set params COMBINED_MAC_PCS "1"
++dict set params MAC_DATA_W "32"
++
++# PCIe IP core settings
++set pcie [get_ips pcie4_uscale_plus_0]
++
++# the edge connector's lanes end at the lower of the two PCIe blocks in this die
++set_property CONFIG.pcie_blk_locn {X0Y1} $pcie
++
++# configure BAR settings
++proc configure_bar {pcie pf bar aperture} {
++    set size_list {Bytes Kilobytes Megabytes Gigabytes Terabytes Petabytes Exabytes}
++    for { set i 0 } { $i < [llength $size_list] } { incr i } {
++        set scale [lindex $size_list $i]
++
++        if {$aperture > 0 && $aperture < ($i+1)*10} {
++            set size [expr 1 << $aperture - ($i*10)]
++
++            puts "${pcie} PF${pf} BAR${bar}: aperture ${aperture} bits ($size $scale)"
++
++            set pcie_config [dict create]
++
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_enabled" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_type" {Memory}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_64bit" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_prefetchable" {true}
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_scale" $scale
++            dict set pcie_config "CONFIG.pf${pf}_bar${bar}_size" $size
++
++            set_property -dict $pcie_config $pcie
++
++            return
++        }
++    }
++    puts "${pcie} PF${pf} BAR${bar}: disabled"
++    set_property "CONFIG.pf${pf}_bar${bar}_enabled" {false} $pcie
++}
++
++# Control BAR (BAR 0)
++configure_bar $pcie 0 0 [dict get $params AXIL_CTRL_ADDR_W]
++
++# PCIe IP core configuration
++set pcie_config [dict create]
++
++# PCIe IDs
++dict set pcie_config "CONFIG.vendor_id" [format "%04x" $pcie_vendor_id]
++dict set pcie_config "CONFIG.PF0_DEVICE_ID" [format "%04x" $pcie_device_id]
++dict set pcie_config "CONFIG.PF0_CLASS_CODE" [format "%06x" $pcie_class_code]
++# Vivado 2025.2 takes the class from these three, not from PF0_CLASS_CODE
++dict set pcie_config "CONFIG.pf0_class_code_base" {02}
++dict set pcie_config "CONFIG.pf0_class_code_sub" {00}
++dict set pcie_config "CONFIG.pf0_class_code_interface" {00}
++dict set pcie_config "CONFIG.PF0_REVISION_ID" [format "%02x" $pcie_revision_id]
++dict set pcie_config "CONFIG.PF0_SUBSYSTEM_VENDOR_ID" [format "%04x" $pcie_subsystem_vendor_id]
++dict set pcie_config "CONFIG.PF0_SUBSYSTEM_ID" [format "%04x" $pcie_subsystem_device_id]
++
++# MSI
++dict set pcie_config "CONFIG.pf0_msi_enabled" {true}
++
++set_property -dict $pcie_config $pcie
++
++# One packet in each clock cycle: the DMA engine needs it. Vivado 2025.2 starts with straddling on for RC, where tlast
++# then stays low, and pcie_blk_locn above turns it on for RQ, without a message. So this comes last, and is checked.
++foreach channel {RC RQ CQ CC} {
++    set_property CONFIG.AXISTEN_IF_EXT_512_${channel}_STRADDLE {false} $pcie
++}
++foreach channel {RC RQ CQ CC} {
++    if {[get_property CONFIG.AXISTEN_IF_EXT_512_${channel}_STRADDLE $pcie]} {
++        error "PCIe: straddling is still on for $channel; the DMA engine would hang"
++    }
++}
++
++# apply parameters to top-level
++set param_list {}
++dict for {name value} $params {
++    lappend param_list $name=$value
++}
++
++set_property generic $param_list [get_filesets sources_1]
++
++# more effort for timing: this design crosses three dies
++set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+diff --git a/src/cndm/board/Alveo/fpga/ip/vio_loopback.tcl b/src/cndm/board/Alveo/fpga/ip/vio_loopback.tcl
+new file mode 100644
+index 0000000..ba37e09
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/ip/vio_loopback.tcl
+@@ -0,0 +1,10 @@
++
++create_ip -name vio -vendor xilinx.com -library ip -module_name vio_loopback
++
++set_property -dict [list \
++    CONFIG.C_NUM_PROBE_IN {1} \
++    CONFIG.C_PROBE_IN0_WIDTH {8} \
++    CONFIG.C_NUM_PROBE_OUT {1} \
++    CONFIG.C_PROBE_OUT0_WIDTH {3} \
++    CONFIG.C_PROBE_OUT0_INIT_VAL {0x0} \
++] [get_ips vio_loopback]
+diff --git a/src/cndm/board/Alveo/fpga/rtl/fpga_alivu13p.sv b/src/cndm/board/Alveo/fpga/rtl/fpga_alivu13p.sv
+new file mode 100644
+index 0000000..8a22a9f
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/rtl/fpga_alivu13p.sv
+@@ -0,0 +1,783 @@
++// SPDX-License-Identifier: MIT
++/*
++
++Copyright (c) 2014-2026 FPGA Ninja, LLC
++
++Authors:
++- Alex Forencich
++
++*/
++
++`resetall
++`timescale 1ns / 1ps
++`default_nettype none
++
++/*
++ * FPGA top-level module
++ */
++module fpga #
++(
++    // simulation (set to avoid vendor primitives)
++    parameter logic SIM = 1'b0,
++    // vendor ("GENERIC", "XILINX", "ALTERA")
++    parameter string VENDOR = "XILINX",
++    // device family
++    parameter string FAMILY = "virtexuplus",
++
++    // FW ID
++    parameter FPGA_ID = 32'h4B37093,
++    parameter FW_ID = 32'h0000C001,
++    parameter FW_VER = 32'h000_01_000,
++    parameter BOARD_ID = 32'h10ee_90c8,
++    parameter BOARD_VER = 32'h001_00_000,
++    parameter BUILD_DATE = 32'd602976000,
++    parameter GIT_HASH = 32'h5f87c2e8,
++    parameter RELEASE_INFO = 32'h00000000,
++
++    // PTP configuration
++    parameter logic PTP_TS_EN = 1'b1,
++
++    // AXI lite interface configuration (control)
++    parameter AXIL_CTRL_DATA_W = 32,
++    parameter AXIL_CTRL_ADDR_W = 24,
++
++    // MAC configuration
++    parameter logic CFG_LOW_LATENCY = 1'b1,
++    parameter logic COMBINED_MAC_PCS = 1'b1,
++    parameter MAC_DATA_W = 64
++)
++(
++    /*
++     * GPIO: one LED for each network port, green when its receiver has a signal
++     */
++    output wire logic [7:0]   user_led,
++    output wire logic [1:0]   qsfp_led_g,
++    output wire logic [1:0]   qsfp_led_y,
++    output wire logic         pcie_link_up,
++
++    /*
++     * Ethernet: QSFP28
++     */
++    output wire logic         qsfp0_tx_p[4],
++    output wire logic         qsfp0_tx_n[4],
++    input  wire logic         qsfp0_rx_p[4],
++    input  wire logic         qsfp0_rx_n[4],
++    input  wire logic         qsfp0_refclk_p,
++    input  wire logic         qsfp0_refclk_n,
++    inout  wire logic         qsfp0_i2c_scl,
++    inout  wire logic         qsfp0_i2c_sda,
++    output wire logic         qsfp0_resetl,
++    input  wire logic         qsfp0_modprsl,
++    input  wire logic         qsfp0_intl,
++    output wire logic         qsfp0_lpmode,
++
++    output wire logic         qsfp1_tx_p[4],
++    output wire logic         qsfp1_tx_n[4],
++    input  wire logic         qsfp1_rx_p[4],
++    input  wire logic         qsfp1_rx_n[4],
++    input  wire logic         qsfp1_refclk_p,
++    input  wire logic         qsfp1_refclk_n,
++    inout  wire logic         qsfp1_i2c_scl,
++    inout  wire logic         qsfp1_i2c_sda,
++    output wire logic         qsfp1_resetl,
++    input  wire logic         qsfp1_modprsl,
++    input  wire logic         qsfp1_intl,
++    output wire logic         qsfp1_lpmode,
++
++    /*
++     * PCIe
++     */
++    input  wire logic [15:0]  pcie_rx_p,
++    input  wire logic [15:0]  pcie_rx_n,
++    output wire logic [15:0]  pcie_tx_p,
++    output wire logic [15:0]  pcie_tx_n,
++    input  wire logic         pcie_refclk_p,
++    input  wire logic         pcie_refclk_n,
++    input  wire logic         pcie_perst_n
++);
++
++// Clock and reset
++wire pcie_user_clk;
++wire pcie_user_rst;
++wire pcie_user_rst_int;
++
++wire clk_161mhz_ref_int;
++
++// Internal 125 MHz clock
++wire clk_125mhz_mmcm_out;
++wire clk_125mhz_int;
++wire rst_125mhz_int;
++
++wire mmcm_rst = 1'b0;
++wire mmcm_locked;
++wire mmcm_clkfb;
++
++// MMCM instance
++MMCME4_BASE #(
++    // 161.13 MHz input
++    .CLKIN1_PERIOD(6.206),
++    .REF_JITTER1(0.010),
++    // 161.13 MHz input / 11 = 14.65 MHz PFD (range 10 MHz to 500 MHz)
++    .DIVCLK_DIVIDE(11),
++    // 14.65 MHz PFD * 64 = 937.5 MHz VCO (range 800 MHz to 1600 MHz)
++    .CLKFBOUT_MULT_F(64),
++    .CLKFBOUT_PHASE(0),
++    // 937.5 MHz / 7.5 = 125 MHz, 0 degrees
++    .CLKOUT0_DIVIDE_F(7.5),
++    .CLKOUT0_DUTY_CYCLE(0.5),
++    .CLKOUT0_PHASE(0),
++    // Not used
++    .CLKOUT1_DIVIDE(1),
++    .CLKOUT1_DUTY_CYCLE(0.5),
++    .CLKOUT1_PHASE(0),
++    // Not used
++    .CLKOUT2_DIVIDE(1),
++    .CLKOUT2_DUTY_CYCLE(0.5),
++    .CLKOUT2_PHASE(0),
++    // Not used
++    .CLKOUT3_DIVIDE(1),
++    .CLKOUT3_DUTY_CYCLE(0.5),
++    .CLKOUT3_PHASE(0),
++    // Not used
++    .CLKOUT4_DIVIDE(1),
++    .CLKOUT4_DUTY_CYCLE(0.5),
++    .CLKOUT4_PHASE(0),
++    .CLKOUT4_CASCADE("FALSE"),
++    // Not used
++    .CLKOUT5_DIVIDE(1),
++    .CLKOUT5_DUTY_CYCLE(0.5),
++    .CLKOUT5_PHASE(0),
++    // Not used
++    .CLKOUT6_DIVIDE(1),
++    .CLKOUT6_DUTY_CYCLE(0.5),
++    .CLKOUT6_PHASE(0),
++
++    // optimized bandwidth
++    .BANDWIDTH("OPTIMIZED"),
++    // don't wait for lock during startup
++    .STARTUP_WAIT("FALSE")
++)
++clk_mmcm_inst (
++    // 161.13 MHz input
++    .CLKIN1(clk_161mhz_ref_int),
++    // direct clkfb feeback
++    .CLKFBIN(mmcm_clkfb),
++    .CLKFBOUT(mmcm_clkfb),
++    .CLKFBOUTB(),
++    // 125 MHz, 0 degrees
++    .CLKOUT0(clk_125mhz_mmcm_out),
++    .CLKOUT0B(),
++    // Not used
++    .CLKOUT1(),
++    .CLKOUT1B(),
++    // Not used
++    .CLKOUT2(),
++    .CLKOUT2B(),
++    // Not used
++    .CLKOUT3(),
++    .CLKOUT3B(),
++    // Not used
++    .CLKOUT4(),
++    // Not used
++    .CLKOUT5(),
++    // Not used
++    .CLKOUT6(),
++    // reset input
++    .RST(mmcm_rst),
++    // don't power down
++    .PWRDWN(1'b0),
++    // locked output
++    .LOCKED(mmcm_locked)
++);
++
++BUFG
++clk_125mhz_bufg_inst (
++    .I(clk_125mhz_mmcm_out),
++    .O(clk_125mhz_int)
++);
++
++taxi_sync_reset #(
++    .N(4)
++)
++sync_reset_125mhz_inst (
++    .clk(clk_125mhz_int),
++    .rst(~mmcm_locked),
++    .out(rst_125mhz_int)
++);
++
++// No module management here: the lines stay released
++assign qsfp0_i2c_scl = 1'bz;
++assign qsfp0_i2c_sda = 1'bz;
++assign qsfp1_i2c_scl = 1'bz;
++assign qsfp1_i2c_sda = 1'bz;
++
++localparam PORT_CNT = 2;
++localparam GTY_QUAD_CNT = PORT_CNT;
++localparam GTY_CNT = GTY_QUAD_CNT*4;
++localparam GTY_CLK_CNT = GTY_QUAD_CNT;
++
++wire eth_gty_tx_p[GTY_CNT];
++wire eth_gty_tx_n[GTY_CNT];
++wire eth_gty_rx_p[GTY_CNT];
++wire eth_gty_rx_n[GTY_CNT];
++wire eth_gty_mgt_refclk_p[GTY_CLK_CNT];
++wire eth_gty_mgt_refclk_n[GTY_CLK_CNT];
++wire eth_gty_mgt_refclk_out[GTY_CLK_CNT];
++
++assign qsfp0_tx_p = eth_gty_tx_p[4*0 +: 4];
++assign qsfp0_tx_n = eth_gty_tx_n[4*0 +: 4];
++assign eth_gty_rx_p[4*0 +: 4] = qsfp0_rx_p;
++assign eth_gty_rx_n[4*0 +: 4] = qsfp0_rx_n;
++
++assign qsfp1_tx_p = eth_gty_tx_p[4*1 +: 4];
++assign qsfp1_tx_n = eth_gty_tx_n[4*1 +: 4];
++assign eth_gty_rx_p[4*1 +: 4] = qsfp1_rx_p;
++assign eth_gty_rx_n[4*1 +: 4] = qsfp1_rx_n;
++
++assign eth_gty_mgt_refclk_p[0] = qsfp0_refclk_p;
++assign eth_gty_mgt_refclk_n[0] = qsfp0_refclk_n;
++assign eth_gty_mgt_refclk_p[1] = qsfp1_refclk_p;
++assign eth_gty_mgt_refclk_n[1] = qsfp1_refclk_n;
++
++assign clk_161mhz_ref_int = eth_gty_mgt_refclk_out[0];
++
++localparam AXIS_PCIE_DATA_W = 512;
++localparam AXIS_PCIE_KEEP_W = (AXIS_PCIE_DATA_W/32);
++localparam AXIS_PCIE_RC_USER_W = AXIS_PCIE_DATA_W < 512 ? 75 : 161;
++localparam AXIS_PCIE_RQ_USER_W = AXIS_PCIE_DATA_W < 512 ? 62 : 137;
++localparam AXIS_PCIE_CQ_USER_W = AXIS_PCIE_DATA_W < 512 ? 85 : 183;
++localparam AXIS_PCIE_CC_USER_W = AXIS_PCIE_DATA_W < 512 ? 33 : 81;
++localparam RC_STRADDLE = 0; // AXIS_PCIE_DATA_W >= 256;
++localparam RQ_STRADDLE = 0; // AXIS_PCIE_DATA_W >= 512;
++localparam CQ_STRADDLE = 0; // AXIS_PCIE_DATA_W >= 512;
++localparam CC_STRADDLE = 0; // AXIS_PCIE_DATA_W >= 512;
++
++localparam RQ_SEQ_NUM_W = AXIS_PCIE_RQ_USER_W == 60 ? 4 : 6;
++localparam RQ_SEQ_NUM_EN = 1;
++
++localparam PCIE_TAG_CNT = AXIS_PCIE_RQ_USER_W == 60 ? 64 : 256;
++localparam BAR0_APERTURE = 24;
++
++taxi_axis_if #(
++    .DATA_W(AXIS_PCIE_DATA_W),
++    .KEEP_EN(1),
++    .KEEP_W(AXIS_PCIE_KEEP_W),
++    .USER_EN(1),
++    .USER_W(AXIS_PCIE_CQ_USER_W)
++) axis_pcie_cq();
++
++taxi_axis_if #(
++    .DATA_W(AXIS_PCIE_DATA_W),
++    .KEEP_EN(1),
++    .KEEP_W(AXIS_PCIE_KEEP_W),
++    .USER_EN(1),
++    .USER_W(AXIS_PCIE_CC_USER_W)
++) axis_pcie_cc();
++
++taxi_axis_if #(
++    .DATA_W(AXIS_PCIE_DATA_W),
++    .KEEP_EN(1),
++    .KEEP_W(AXIS_PCIE_KEEP_W),
++    .USER_EN(1),
++    .USER_W(AXIS_PCIE_RQ_USER_W)
++) axis_pcie_rq();
++
++taxi_axis_if #(
++    .DATA_W(AXIS_PCIE_DATA_W),
++    .KEEP_EN(1),
++    .KEEP_W(AXIS_PCIE_KEEP_W),
++    .USER_EN(1),
++    .USER_W(AXIS_PCIE_RC_USER_W)
++) axis_pcie_rc();
++
++wire [RQ_SEQ_NUM_W-1:0] pcie_rq_seq_num0;
++wire pcie_rq_seq_num_vld0;
++wire [RQ_SEQ_NUM_W-1:0] pcie_rq_seq_num1;
++wire pcie_rq_seq_num_vld1;
++
++wire [2:0] cfg_max_payload;
++wire [2:0] cfg_max_read_req;
++wire [3:0] cfg_rcb_status;
++
++wire [9:0]  cfg_mgmt_addr;
++wire [7:0]  cfg_mgmt_function_number;
++wire        cfg_mgmt_write;
++wire [31:0] cfg_mgmt_write_data;
++wire [3:0]  cfg_mgmt_byte_enable;
++wire        cfg_mgmt_read;
++wire [31:0] cfg_mgmt_read_data;
++wire        cfg_mgmt_read_write_done;
++
++wire [7:0]  cfg_fc_ph;
++wire [11:0] cfg_fc_pd;
++wire [7:0]  cfg_fc_nph;
++wire [11:0] cfg_fc_npd;
++wire [7:0]  cfg_fc_cplh;
++wire [11:0] cfg_fc_cpld;
++wire [2:0]  cfg_fc_sel;
++
++wire         cfg_ext_read_received;
++wire         cfg_ext_write_received;
++wire [9:0]   cfg_ext_register_number;
++wire [7:0]   cfg_ext_function_number;
++wire [31:0]  cfg_ext_write_data;
++wire [3:0]   cfg_ext_write_byte_enable;
++wire [31:0]  cfg_ext_read_data;
++wire         cfg_ext_read_data_valid;
++
++// wire [3:0]   cfg_interrupt_msix_enable;
++// wire [3:0]   cfg_interrupt_msix_mask;
++// wire [251:0] cfg_interrupt_msix_vf_enable;
++// wire [251:0] cfg_interrupt_msix_vf_mask;
++// wire [63:0]  cfg_interrupt_msix_address;
++// wire [31:0]  cfg_interrupt_msix_data;
++// wire         cfg_interrupt_msix_int;
++// wire [1:0]   cfg_interrupt_msix_vec_pending;
++// wire         cfg_interrupt_msix_vec_pending_status;
++// wire         cfg_interrupt_msix_sent;
++// wire         cfg_interrupt_msix_fail;
++// wire [7:0]   cfg_interrupt_msi_function_number;
++
++wire [3:0]   cfg_interrupt_msi_enable;
++wire [11:0]  cfg_interrupt_msi_mmenable;
++wire         cfg_interrupt_msi_mask_update;
++wire [31:0]  cfg_interrupt_msi_data;
++wire [1:0]   cfg_interrupt_msi_select;
++wire [31:0]  cfg_interrupt_msi_int;
++wire [31:0]  cfg_interrupt_msi_pending_status;
++wire         cfg_interrupt_msi_pending_status_data_enable;
++wire [1:0]   cfg_interrupt_msi_pending_status_function_num;
++wire         cfg_interrupt_msi_sent;
++wire         cfg_interrupt_msi_fail;
++wire [2:0]   cfg_interrupt_msi_attr;
++wire         cfg_interrupt_msi_tph_present;
++wire [1:0]   cfg_interrupt_msi_tph_type;
++wire [7:0]   cfg_interrupt_msi_tph_st_tag;
++wire [7:0]   cfg_interrupt_msi_function_number;
++
++wire stat_err_cor = 1'b0;
++wire stat_err_uncor = 1'b0;
++
++wire pcie_sys_clk;
++wire pcie_sys_clk_gt;
++
++IBUFDS_GTE4 #(
++    .REFCLK_HROW_CK_SEL(2'b00)
++)
++ibufds_gte4_pcie_refclk_inst (
++    .I             (pcie_refclk_p),
++    .IB            (pcie_refclk_n),
++    .CEB           (1'b0),
++    .O             (pcie_sys_clk_gt),
++    .ODIV2         (pcie_sys_clk)
++);
++
++// These cross to another die. They change only when the bus is set up, so some clocks of delay do no harm
++(* shreg_extract = "no" *) logic [3:0] pcie_user_rst_reg = '1;
++(* shreg_extract = "no" *) logic [9:0] pcie_cfg_reg[3];
++wire [2:0] cfg_max_payload_int;
++wire [2:0] cfg_max_read_req_int;
++wire [3:0] cfg_rcb_status_int;
++
++always_ff @(posedge pcie_user_clk) begin
++    pcie_user_rst_reg <= {pcie_user_rst_reg[2:0], pcie_user_rst_int};
++    pcie_cfg_reg[0] <= {cfg_max_payload_int, cfg_max_read_req_int, cfg_rcb_status_int};
++    pcie_cfg_reg[1] <= pcie_cfg_reg[0];
++    pcie_cfg_reg[2] <= pcie_cfg_reg[1];
++end
++
++assign pcie_user_rst = pcie_user_rst_reg[3];
++assign {cfg_max_payload, cfg_max_read_req, cfg_rcb_status} = pcie_cfg_reg[2];
++
++pcie4_uscale_plus_0
++pcie4_uscale_plus_inst (
++    .pci_exp_txn(pcie_tx_n),
++    .pci_exp_txp(pcie_tx_p),
++    .pci_exp_rxn(pcie_rx_n),
++    .pci_exp_rxp(pcie_rx_p),
++    .user_clk(pcie_user_clk),
++    .user_reset(pcie_user_rst_int),
++    .user_lnk_up(pcie_link_up),
++
++    .s_axis_rq_tdata(axis_pcie_rq.tdata),
++    .s_axis_rq_tkeep(axis_pcie_rq.tkeep),
++    .s_axis_rq_tlast(axis_pcie_rq.tlast),
++    .s_axis_rq_tready(axis_pcie_rq.tready),
++    .s_axis_rq_tuser(axis_pcie_rq.tuser),
++    .s_axis_rq_tvalid(axis_pcie_rq.tvalid),
++
++    .m_axis_rc_tdata(axis_pcie_rc.tdata),
++    .m_axis_rc_tkeep(axis_pcie_rc.tkeep),
++    .m_axis_rc_tlast(axis_pcie_rc.tlast),
++    .m_axis_rc_tready(axis_pcie_rc.tready),
++    .m_axis_rc_tuser(axis_pcie_rc.tuser),
++    .m_axis_rc_tvalid(axis_pcie_rc.tvalid),
++
++    .m_axis_cq_tdata(axis_pcie_cq.tdata),
++    .m_axis_cq_tkeep(axis_pcie_cq.tkeep),
++    .m_axis_cq_tlast(axis_pcie_cq.tlast),
++    .m_axis_cq_tready(axis_pcie_cq.tready),
++    .m_axis_cq_tuser(axis_pcie_cq.tuser),
++    .m_axis_cq_tvalid(axis_pcie_cq.tvalid),
++
++    .s_axis_cc_tdata(axis_pcie_cc.tdata),
++    .s_axis_cc_tkeep(axis_pcie_cc.tkeep),
++    .s_axis_cc_tlast(axis_pcie_cc.tlast),
++    .s_axis_cc_tready(axis_pcie_cc.tready),
++    .s_axis_cc_tuser(axis_pcie_cc.tuser),
++    .s_axis_cc_tvalid(axis_pcie_cc.tvalid),
++
++    .pcie_rq_seq_num0(pcie_rq_seq_num0),
++    .pcie_rq_seq_num_vld0(pcie_rq_seq_num_vld0),
++    .pcie_rq_seq_num1(pcie_rq_seq_num1),
++    .pcie_rq_seq_num_vld1(pcie_rq_seq_num_vld1),
++    .pcie_rq_tag0(),
++    .pcie_rq_tag1(),
++    .pcie_rq_tag_av(),
++    .pcie_rq_tag_vld0(),
++    .pcie_rq_tag_vld1(),
++
++    .pcie_tfc_nph_av(),
++    .pcie_tfc_npd_av(),
++
++    .pcie_cq_np_req(1'b1),
++    .pcie_cq_np_req_count(),
++
++    .cfg_phy_link_down(),
++    .cfg_phy_link_status(),
++    .cfg_negotiated_width(),
++    .cfg_current_speed(),
++    .cfg_max_payload(cfg_max_payload_int),
++    .cfg_max_read_req(cfg_max_read_req_int),
++    .cfg_function_status(),
++    .cfg_function_power_state(),
++    .cfg_vf_status(),
++    .cfg_vf_power_state(),
++    .cfg_link_power_state(),
++
++    .cfg_mgmt_addr(cfg_mgmt_addr),
++    .cfg_mgmt_function_number(cfg_mgmt_function_number),
++    .cfg_mgmt_write(cfg_mgmt_write),
++    .cfg_mgmt_write_data(cfg_mgmt_write_data),
++    .cfg_mgmt_byte_enable(cfg_mgmt_byte_enable),
++    .cfg_mgmt_read(cfg_mgmt_read),
++    .cfg_mgmt_read_data(cfg_mgmt_read_data),
++    .cfg_mgmt_read_write_done(cfg_mgmt_read_write_done),
++    .cfg_mgmt_debug_access(1'b0),
++
++    .cfg_err_cor_out(),
++    .cfg_err_nonfatal_out(),
++    .cfg_err_fatal_out(),
++    .cfg_local_error_valid(),
++    .cfg_local_error_out(),
++    .cfg_ltssm_state(),
++    .cfg_rx_pm_state(),
++    .cfg_tx_pm_state(),
++    .cfg_rcb_status(cfg_rcb_status_int),
++    .cfg_obff_enable(),
++    .cfg_pl_status_change(),
++    .cfg_tph_requester_enable(),
++    .cfg_tph_st_mode(),
++    .cfg_vf_tph_requester_enable(),
++    .cfg_vf_tph_st_mode(),
++
++    .cfg_msg_received(),
++    .cfg_msg_received_data(),
++    .cfg_msg_received_type(),
++    .cfg_msg_transmit(1'b0),
++    .cfg_msg_transmit_type(3'd0),
++    .cfg_msg_transmit_data(32'd0),
++    .cfg_msg_transmit_done(),
++
++    .cfg_fc_ph(cfg_fc_ph),
++    .cfg_fc_pd(cfg_fc_pd),
++    .cfg_fc_nph(cfg_fc_nph),
++    .cfg_fc_npd(cfg_fc_npd),
++    .cfg_fc_cplh(cfg_fc_cplh),
++    .cfg_fc_cpld(cfg_fc_cpld),
++    .cfg_fc_sel(cfg_fc_sel),
++
++    .cfg_dsn(64'd0),
++
++    .cfg_bus_number(),
++
++    .cfg_power_state_change_ack(1'b1),
++    .cfg_power_state_change_interrupt(),
++
++    .cfg_err_cor_in(stat_err_cor),
++    .cfg_err_uncor_in(stat_err_uncor),
++    .cfg_flr_in_process(),
++    .cfg_flr_done(4'd0),
++    .cfg_vf_flr_in_process(),
++    .cfg_vf_flr_func_num(8'd0),
++    .cfg_vf_flr_done(8'd0),
++
++    .cfg_link_training_enable(1'b1),
++
++    .cfg_ext_read_received(cfg_ext_read_received),
++    .cfg_ext_write_received(cfg_ext_write_received),
++    .cfg_ext_register_number(cfg_ext_register_number),
++    .cfg_ext_function_number(cfg_ext_function_number),
++    .cfg_ext_write_data(cfg_ext_write_data),
++    .cfg_ext_write_byte_enable(cfg_ext_write_byte_enable),
++    .cfg_ext_read_data(cfg_ext_read_data),
++    .cfg_ext_read_data_valid(cfg_ext_read_data_valid),
++
++    .cfg_interrupt_int(4'd0),
++    .cfg_interrupt_pending(4'd0),
++    .cfg_interrupt_sent(),
++    // .cfg_interrupt_msix_enable(cfg_interrupt_msix_enable),
++    // .cfg_interrupt_msix_mask(cfg_interrupt_msix_mask),
++    // .cfg_interrupt_msix_vf_enable(cfg_interrupt_msix_vf_enable),
++    // .cfg_interrupt_msix_vf_mask(cfg_interrupt_msix_vf_mask),
++    // .cfg_interrupt_msix_address(cfg_interrupt_msix_address),
++    // .cfg_interrupt_msix_data(cfg_interrupt_msix_data),
++    // .cfg_interrupt_msix_int(cfg_interrupt_msix_int),
++    // .cfg_interrupt_msix_vec_pending(cfg_interrupt_msix_vec_pending),
++    // .cfg_interrupt_msix_vec_pending_status(cfg_interrupt_msix_vec_pending_status),
++    // .cfg_interrupt_msi_sent(cfg_interrupt_msix_sent),
++    // .cfg_interrupt_msi_fail(cfg_interrupt_msix_fail),
++    // .cfg_interrupt_msi_function_number(cfg_interrupt_msi_function_number),
++    .cfg_interrupt_msi_enable(cfg_interrupt_msi_enable),
++    .cfg_interrupt_msi_mmenable(cfg_interrupt_msi_mmenable),
++    .cfg_interrupt_msi_mask_update(cfg_interrupt_msi_mask_update),
++    .cfg_interrupt_msi_data(cfg_interrupt_msi_data),
++    .cfg_interrupt_msi_select(cfg_interrupt_msi_select),
++    .cfg_interrupt_msi_int(cfg_interrupt_msi_int),
++    .cfg_interrupt_msi_pending_status(cfg_interrupt_msi_pending_status),
++    .cfg_interrupt_msi_pending_status_data_enable(cfg_interrupt_msi_pending_status_data_enable),
++    .cfg_interrupt_msi_pending_status_function_num(cfg_interrupt_msi_pending_status_function_num),
++    .cfg_interrupt_msi_sent(cfg_interrupt_msi_sent),
++    .cfg_interrupt_msi_fail(cfg_interrupt_msi_fail),
++    .cfg_interrupt_msi_attr(cfg_interrupt_msi_attr),
++    .cfg_interrupt_msi_tph_present(cfg_interrupt_msi_tph_present),
++    .cfg_interrupt_msi_tph_type(cfg_interrupt_msi_tph_type),
++    .cfg_interrupt_msi_tph_st_tag(cfg_interrupt_msi_tph_st_tag),
++    .cfg_interrupt_msi_function_number(cfg_interrupt_msi_function_number),
++
++    .cfg_pm_aspm_l1_entry_reject(1'b0),
++    .cfg_pm_aspm_tx_l0s_entry_disable(1'b0),
++
++    .cfg_hot_reset_out(),
++
++    .cfg_config_space_enable(1'b1),
++    .cfg_req_pm_transition_l23_ready(1'b0),
++    .cfg_hot_reset_in(1'b0),
++
++    .cfg_ds_port_number(8'd0),
++    .cfg_ds_bus_number(8'd0),
++    .cfg_ds_device_number(5'd0),
++
++    .sys_clk(pcie_sys_clk),
++    .sys_clk_gt(pcie_sys_clk_gt),
++    .sys_reset(pcie_perst_n),
++
++    .phy_rdy_out()
++);
++
++// This card has no serial port, so the transceivers are set over JTAG: 0 is normal, 2 sends to itself inside the chip
++wire uart_rxd_int[1];
++assign uart_rxd_int[0] = 1'b1;
++
++wire [2:0] gt_loopback;
++wire [GTY_CNT-1:0] gt_rx_status;
++wire [GTY_CNT-1:0] gt_rx_status_sync;
++
++// each receiver reports in its own clock
++taxi_sync_signal #(
++    .WIDTH(GTY_CNT),
++    .N(3)
++)
++gt_rx_status_sync_inst (
++    .clk(clk_125mhz_int),
++    .in(gt_rx_status),
++    .out(gt_rx_status_sync)
++);
++
++vio_loopback
++vio_inst (
++    .clk(clk_125mhz_int),
++    .probe_in0(gt_rx_status_sync),
++    .probe_out0(gt_loopback)
++);
++
++assign user_led = gt_rx_status_sync;
++assign qsfp_led_g = {|gt_rx_status_sync[7:4], |gt_rx_status_sync[3:0]};
++assign qsfp_led_y = ~{qsfp1_modprsl, qsfp0_modprsl} & ~qsfp_led_g;     // module, but no signal
++
++fpga_core #(
++    .SIM(SIM),
++    .VENDOR(VENDOR),
++    .FAMILY(FAMILY),
++
++    // Board configuration
++    .SW_CNT(4),
++    .LED_CNT(3),
++    .UART_CNT(1),
++    .PORT_CNT(PORT_CNT),
++    .GTY_QUAD_CNT(GTY_QUAD_CNT),
++    .GTY_CNT(GTY_CNT),
++    .GTY_CLK_CNT(GTY_CLK_CNT),
++
++    // FW ID
++    .FPGA_ID(FPGA_ID),
++    .FW_ID(FW_ID),
++    .FW_VER(FW_VER),
++    .BOARD_ID(BOARD_ID),
++    .BOARD_VER(BOARD_VER),
++    .BUILD_DATE(BUILD_DATE),
++    .GIT_HASH(GIT_HASH),
++    .RELEASE_INFO(RELEASE_INFO),
++
++    // PTP configuration
++    .PTP_TS_EN(PTP_TS_EN),
++    .PTP_CLK_PER_NS_NUM(1024),
++    .PTP_CLK_PER_NS_DEN(165),
++
++    // PCIe interface configuration
++    .RQ_SEQ_NUM_W(RQ_SEQ_NUM_W),
++
++    // AXI lite interface configuration (control)
++    .AXIL_CTRL_DATA_W(AXIL_CTRL_DATA_W),
++    .AXIL_CTRL_ADDR_W(AXIL_CTRL_ADDR_W),
++
++    // MAC configuration
++    .CFG_LOW_LATENCY(CFG_LOW_LATENCY),
++    .COMBINED_MAC_PCS(COMBINED_MAC_PCS),
++    .MAC_DATA_W(MAC_DATA_W),
++    .XFCP_GT_CTRL(0)
++)
++core_inst (
++    /*
++     * Clock: 125MHz
++     * Synchronous reset
++     */
++    .clk_125mhz(clk_125mhz_int),
++    .rst_125mhz(rst_125mhz_int),
++
++    /*
++     * GPIO
++     */
++    .sw('0),
++    .led(),
++    .port_led_act(),
++    .port_led_stat_r(),
++    .port_led_stat_g(),
++    .port_led_stat_b(),
++    .port_led_stat_y(),
++
++    /*
++     * UART
++     */
++    .uart_txd(),
++    .uart_rxd(uart_rxd_int),
++
++    /*
++     * Ethernet
++     */
++    .eth_gty_tx_p(eth_gty_tx_p),
++    .eth_gty_tx_n(eth_gty_tx_n),
++    .eth_gty_rx_p(eth_gty_rx_p),
++    .eth_gty_rx_n(eth_gty_rx_n),
++    .eth_gty_mgt_refclk_p(eth_gty_mgt_refclk_p),
++    .eth_gty_mgt_refclk_n(eth_gty_mgt_refclk_n),
++    .eth_gty_mgt_refclk_out(eth_gty_mgt_refclk_out),
++
++    .gt_loopback(gt_loopback),
++    .gt_rx_status(gt_rx_status),
++
++    .eth_port_modsell(),
++    .eth_port_resetl({qsfp1_resetl, qsfp0_resetl}),
++    .eth_port_modprsl({qsfp1_modprsl, qsfp0_modprsl}),
++    .eth_port_intl({qsfp1_intl, qsfp0_intl}),
++    .eth_port_lpmode({qsfp1_lpmode, qsfp0_lpmode}),
++
++    /*
++     * PCIe
++     */
++    .pcie_clk(pcie_user_clk),
++    .pcie_rst(pcie_user_rst),
++    .s_axis_pcie_cq(axis_pcie_cq),
++    .m_axis_pcie_cc(axis_pcie_cc),
++    .m_axis_pcie_rq(axis_pcie_rq),
++    .s_axis_pcie_rc(axis_pcie_rc),
++
++    .pcie_rq_seq_num0(pcie_rq_seq_num0),
++    .pcie_rq_seq_num_vld0(pcie_rq_seq_num_vld0),
++    .pcie_rq_seq_num1(pcie_rq_seq_num1),
++    .pcie_rq_seq_num_vld1(pcie_rq_seq_num_vld1),
++
++    .cfg_max_payload(cfg_max_payload),
++    .cfg_max_read_req(cfg_max_read_req),
++    .cfg_rcb_status(cfg_rcb_status),
++
++    .cfg_mgmt_addr(cfg_mgmt_addr),
++    .cfg_mgmt_function_number(cfg_mgmt_function_number),
++    .cfg_mgmt_write(cfg_mgmt_write),
++    .cfg_mgmt_write_data(cfg_mgmt_write_data),
++    .cfg_mgmt_byte_enable(cfg_mgmt_byte_enable),
++    .cfg_mgmt_read(cfg_mgmt_read),
++    .cfg_mgmt_read_data(cfg_mgmt_read_data),
++    .cfg_mgmt_read_write_done(cfg_mgmt_read_write_done),
++
++    .cfg_fc_ph(cfg_fc_ph),
++    .cfg_fc_pd(cfg_fc_pd),
++    .cfg_fc_nph(cfg_fc_nph),
++    .cfg_fc_npd(cfg_fc_npd),
++    .cfg_fc_cplh(cfg_fc_cplh),
++    .cfg_fc_cpld(cfg_fc_cpld),
++    .cfg_fc_sel(cfg_fc_sel),
++
++    .cfg_ext_read_received(cfg_ext_read_received),
++    .cfg_ext_write_received(cfg_ext_write_received),
++    .cfg_ext_register_number(cfg_ext_register_number),
++    .cfg_ext_function_number(cfg_ext_function_number),
++    .cfg_ext_write_data(cfg_ext_write_data),
++    .cfg_ext_write_byte_enable(cfg_ext_write_byte_enable),
++    .cfg_ext_read_data(cfg_ext_read_data),
++    .cfg_ext_read_data_valid(cfg_ext_read_data_valid),
++
++    // .cfg_interrupt_msix_enable(cfg_interrupt_msix_enable),
++    // .cfg_interrupt_msix_mask(cfg_interrupt_msix_mask),
++    // .cfg_interrupt_msix_vf_enable(cfg_interrupt_msix_vf_enable),
++    // .cfg_interrupt_msix_vf_mask(cfg_interrupt_msix_vf_mask),
++    // .cfg_interrupt_msix_address(cfg_interrupt_msix_address),
++    // .cfg_interrupt_msix_data(cfg_interrupt_msix_data),
++    // .cfg_interrupt_msix_int(cfg_interrupt_msix_int),
++    // .cfg_interrupt_msix_vec_pending(cfg_interrupt_msix_vec_pending),
++    // .cfg_interrupt_msix_vec_pending_status(cfg_interrupt_msix_vec_pending_status),
++    // .cfg_interrupt_msix_sent(cfg_interrupt_msix_sent),
++    // .cfg_interrupt_msix_fail(cfg_interrupt_msix_fail),
++    // .cfg_interrupt_msi_function_number(cfg_interrupt_msi_function_number),
++
++    .cfg_interrupt_msi_enable(cfg_interrupt_msi_enable),
++    .cfg_interrupt_msi_mmenable(cfg_interrupt_msi_mmenable),
++    .cfg_interrupt_msi_mask_update(cfg_interrupt_msi_mask_update),
++    .cfg_interrupt_msi_data(cfg_interrupt_msi_data),
++    .cfg_interrupt_msi_select(cfg_interrupt_msi_select),
++    .cfg_interrupt_msi_int(cfg_interrupt_msi_int),
++    .cfg_interrupt_msi_pending_status(cfg_interrupt_msi_pending_status),
++    .cfg_interrupt_msi_pending_status_data_enable(cfg_interrupt_msi_pending_status_data_enable),
++    .cfg_interrupt_msi_pending_status_function_num(cfg_interrupt_msi_pending_status_function_num),
++    .cfg_interrupt_msi_sent(cfg_interrupt_msi_sent),
++    .cfg_interrupt_msi_fail(cfg_interrupt_msi_fail),
++    .cfg_interrupt_msi_attr(cfg_interrupt_msi_attr),
++    .cfg_interrupt_msi_tph_present(cfg_interrupt_msi_tph_present),
++    .cfg_interrupt_msi_tph_type(cfg_interrupt_msi_tph_type),
++    .cfg_interrupt_msi_tph_st_tag(cfg_interrupt_msi_tph_st_tag),
++    .cfg_interrupt_msi_function_number(cfg_interrupt_msi_function_number),
++
++    /*
++     * QSPI flash
++     */
++    .fpga_boot(),
++    .qspi_clk(),
++    .qspi_dq_i('1),
++    .qspi_dq_o(),
++    .qspi_dq_oe(),
++    .qspi_cs()
++);
++
++endmodule
++
++`resetall
+diff --git a/src/cndm/board/Alveo/fpga/rtl/fpga_core.sv b/src/cndm/board/Alveo/fpga/rtl/fpga_core.sv
+index 7f1f7ef..81f3915 100644
+--- a/src/cndm/board/Alveo/fpga/rtl/fpga_core.sv
++++ b/src/cndm/board/Alveo/fpga/rtl/fpga_core.sv
+@@ -59,7 +59,10 @@ module fpga_core #
+     // MAC configuration
+     parameter logic CFG_LOW_LATENCY = 1'b1,
+     parameter logic COMBINED_MAC_PCS = 1'b1,
+-    parameter MAC_DATA_W = 64
++    parameter MAC_DATA_W = 64,
++
++    // transceiver control over XFCP; without it, the port gt_loopback sets the loopback
++    parameter logic XFCP_GT_CTRL = 1'b1
+ )
+ (
+     /*
+@@ -97,6 +100,9 @@ module fpga_core #
+     input  wire logic                     eth_gty_mgt_refclk_n[GTY_CLK_CNT],
+     output wire logic                     eth_gty_mgt_refclk_out[GTY_CLK_CNT],
+ 
++    input  wire logic [2:0]               gt_loopback,
++    output wire logic [GTY_CNT-1:0]       gt_rx_status,
++
+     output wire logic [PORT_CNT-1:0]      eth_port_modsell,
+     output wire logic [PORT_CNT-1:0]      eth_port_resetl,
+     input  wire logic [PORT_CNT-1:0]      eth_port_modprsl,
+@@ -405,6 +411,10 @@ taxi_axis_if #(.DATA_W(MAC_DATA_W), .ID_W(8), .USER_EN(1), .USER_W(1+PTP_TS_W))
+ 
+ wire eth_gty_rx_status[GTY_CNT];
+ 
++for (genvar n = 0; n < GTY_CNT; n = n + 1) begin : gt_status
++    assign gt_rx_status[n] = eth_gty_rx_status[n];
++end
++
+ wire [GTY_QUAD_CNT-1:0] eth_gty_gtpowergood;
+ 
+ wire eth_gty_mgt_refclk[GTY_CLK_CNT];
+@@ -480,24 +490,43 @@ for (genvar n = 0; n < GTY_QUAD_CNT; n = n + 1) begin : gt_quad
+     )
+     gt_apb_ctrl();
+ 
+-    taxi_xfcp_mod_apb #(
+-        .XFCP_EXT_ID_STR("GTY CTRL")
+-    )
+-    xfcp_mod_apb_inst (
+-        .clk(clk_125mhz),
+-        .rst(rst_125mhz),
++    if (XFCP_GT_CTRL) begin : xfcp_ctrl
++
++        taxi_xfcp_mod_apb #(
++            .XFCP_EXT_ID_STR("GTY CTRL")
++        )
++        xfcp_mod_apb_inst (
++            .clk(clk_125mhz),
++            .rst(rst_125mhz),
++
++            /*
++             * XFCP upstream port
++             */
++            .xfcp_usp_ds(xfcp_sw_ds[n+1]),
++            .xfcp_usp_us(xfcp_sw_us[n+1]),
++
++            /*
++             * APB master interface
++             */
++            .m_apb(gt_apb_ctrl)
++        );
+ 
+-        /*
+-         * XFCP upstream port
+-         */
+-        .xfcp_usp_ds(xfcp_sw_ds[n+1]),
+-        .xfcp_usp_us(xfcp_sw_us[n+1]),
++    end else begin : loopback_ctrl
+ 
+-        /*
+-         * APB master interface
+-         */
+-        .m_apb(gt_apb_ctrl)
+-    );
++        assign xfcp_sw_ds[n+1].tready = 1'b1;
++        assign xfcp_sw_us[n+1].tvalid = 1'b0;
++
++        gt_loopback #(
++            .CNT(CNT)
++        )
++        gt_loopback_inst (
++            .clk(clk_125mhz),
++            .rst(rst_125mhz),
++            .loopback(gt_loopback),
++            .m_apb(gt_apb_ctrl)
++        );
++
++    end
+ 
+     taxi_eth_mac_25g_us #(
+         .SIM(SIM),
+diff --git a/src/cndm/board/Alveo/fpga/rtl/gt_loopback.sv b/src/cndm/board/Alveo/fpga/rtl/gt_loopback.sv
+new file mode 100644
+index 0000000..bb23fb1
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/rtl/gt_loopback.sv
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: MIT
++`resetall
++`timescale 1ns / 1ps
++`default_nettype none
++
++/*
++ * Writes the loopback mode into the control register of each transceiver of a quad, whenever it changes
++ */
++module gt_loopback #
++(
++    parameter CNT = 4
++)
++(
++    input  wire logic        clk,
++    input  wire logic        rst,
++    input  wire logic [2:0]  loopback,
++    taxi_apb_if.mst          m_apb
++);
++
++localparam CL_CNT = $clog2(CNT);
++
++logic [CL_CNT-1:0] index_reg = '0;
++logic [2:0] want_reg = '0;
++logic [2:0] mode_reg[CNT] = '{CNT{3'd0}};
++logic psel_reg = 1'b0;
++logic penable_reg = 1'b0;
++
++assign m_apb.paddr = {index_reg, 16'h2004};
++assign m_apb.pprot = 3'b010;
++assign m_apb.psel = psel_reg;
++assign m_apb.penable = penable_reg;
++assign m_apb.pwrite = 1'b1;
++assign m_apb.pwdata = 16'(want_reg);
++assign m_apb.pstrb = '1;
++assign m_apb.pauser = '0;
++assign m_apb.pwuser = '0;
++
++always_ff @(posedge clk) begin
++    if (!psel_reg) begin
++        want_reg <= loopback;
++        if (mode_reg[index_reg] != want_reg) begin
++            want_reg <= want_reg;
++            psel_reg <= 1'b1;
++        end else begin
++            index_reg <= index_reg + 1;
++        end
++    end else if (!penable_reg) begin
++        penable_reg <= 1'b1;
++    end else if (m_apb.pready) begin
++        psel_reg <= 1'b0;
++        penable_reg <= 1'b0;
++        mode_reg[index_reg] <= want_reg;
++    end
++
++    if (rst) begin
++        psel_reg <= 1'b0;
++        penable_reg <= 1'b0;
++        mode_reg <= '{CNT{3'd0}};
++    end
++end
++
++endmodule
++
++`resetall
+diff --git a/src/cndm/board/Alveo/fpga/syn/ALIVU13P/board.xdc b/src/cndm/board/Alveo/fpga/syn/ALIVU13P/board.xdc
+new file mode 100644
+index 0000000..e628876
+--- /dev/null
++++ b/src/cndm/board/Alveo/fpga/syn/ALIVU13P/board.xdc
+@@ -0,0 +1,20 @@
++# Board limits that the shared pin files do not state
++set_operating_conditions -design_power_budget 160
++set_property BITSTREAM.CONFIG.OVERTEMPSHUTDOWN Enable [current_design]
++
++# The MACs of each cage and the FIFOs where their clock ends stay in the die of its transceivers: bank 229 (cage 0) is
++# in SLR2, bank 233 (cage 1) in SLR3. The registers from there to the die with PCIe are left free.
++create_pblock pblock_cage0
++add_cells_to_pblock -quiet [get_pblocks pblock_cage0] [get_cells -quiet {core_inst/gt_quad[0].mac_inst}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage0] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[0].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[0].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[0].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage0] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[1].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[1].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[1].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage0] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[2].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[2].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[2].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage0] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[3].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[3].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[3].port_inst/rx_fifo}]
++resize_pblock [get_pblocks pblock_cage0] -add {CLOCKREGION_X4Y8:CLOCKREGION_X7Y11}
++create_pblock pblock_cage1
++add_cells_to_pblock -quiet [get_pblocks pblock_cage1] [get_cells -quiet {core_inst/gt_quad[1].mac_inst}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage1] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[4].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[4].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[4].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage1] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[5].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[5].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[5].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage1] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[6].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[6].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[6].port_inst/rx_fifo}]
++add_cells_to_pblock -quiet [get_pblocks pblock_cage1] [get_cells -quiet {core_inst/cndm_inst/core_inst/port[7].port_inst/tx_fifo core_inst/cndm_inst/core_inst/port[7].port_inst/tx_cpl_fifo core_inst/cndm_inst/core_inst/port[7].port_inst/rx_fifo}]
++resize_pblock [get_pblocks pblock_cage1] -add {CLOCKREGION_X4Y12:CLOCKREGION_X7Y15}
+diff --git a/src/cndm/rtl/cndm_micro_core.f b/src/cndm/rtl/cndm_micro_core.f
+index 0c59d13..55eb0d6 100644
+--- a/src/cndm/rtl/cndm_micro_core.f
++++ b/src/cndm/rtl/cndm_micro_core.f
+@@ -16,6 +16,7 @@ cndm_micro_cpl_wr.sv
+ ../lib/taxi/src/apb/rtl/taxi_apb_interconnect_1s.sv
+ ../lib/taxi/src/axi/rtl/taxi_axil_interconnect_1s.f
+ ../lib/taxi/src/axis/rtl/taxi_axis_async_fifo_adapter.f
++../lib/taxi/src/axis/rtl/taxi_axis_pipeline_register.f
+ ../lib/taxi/src/axis/rtl/taxi_axis_arb_mux.f
+ ../lib/taxi/src/axis/rtl/taxi_axis_demux.sv
+ ../lib/taxi/src/ptp/rtl/taxi_ptp_td_phc_apb.f
+diff --git a/src/cndm/rtl/cndm_micro_port.sv b/src/cndm/rtl/cndm_micro_port.sv
+index 7224b37..c0e82c8 100644
+--- a/src/cndm/rtl/cndm_micro_port.sv
++++ b/src/cndm/rtl/cndm_micro_port.sv
+@@ -542,12 +542,20 @@ cpl_wr_inst (
+     .m_axis_event(axis_event)
+ );
+ 
++// The FIFOs to the MAC can sit in another die, beside the transceivers. The clock changes inside them, over there;
++// what crosses between the dies runs on this module's clock, through registers.
++(* keep = "true", shreg_extract = "no" *) logic [3:0] far_rst_reg = '1;
++
++always_ff @(posedge clk) begin
++    far_rst_reg <= {far_rst_reg[2:0], rst};
++end
++
+ // TX path
+ taxi_axis_if #(
+     .DATA_W(mac_axis_tx.DATA_W*2),
+     .USER_EN(1),
+     .USER_W(1)
+-) mac_tx_int();
++) mac_tx_int(), mac_tx_far();
+ 
+ taxi_axis_async_fifo_adapter #(
+     .DEPTH(16384),
+@@ -564,8 +572,8 @@ tx_fifo (
+      * AXI4-Stream input (sink)
+      */
+     .s_clk(clk),
+-    .s_rst(rst),
+-    .s_axis(mac_tx_int),
++    .s_rst(far_rst_reg[3]),
++    .s_axis(mac_tx_far),
+ 
+     /*
+      * AXI4-Stream output (source)
+@@ -604,7 +612,7 @@ taxi_axis_if #(
+     .USER_EN(1),
+     .USER_W(mac_axis_tx_cpl.USER_W)
+ )
+-mac_tx_cpl_int();
++mac_tx_cpl_int(), mac_tx_cpl_far();
+ 
+ taxi_axis_async_fifo #(
+     .DEPTH(256),
+@@ -628,8 +636,8 @@ tx_cpl_fifo (
+      * AXI4-Stream output (source)
+      */
+     .m_clk(clk),
+-    .m_rst(rst),
+-    .m_axis(mac_tx_cpl_int),
++    .m_rst(far_rst_reg[3]),
++    .m_axis(mac_tx_cpl_far),
+ 
+     /*
+      * Pause
+@@ -654,6 +662,28 @@ tx_cpl_fifo (
+     .m_status_good_frame()
+ );
+ 
++taxi_axis_pipeline_register #(
++    .REG_TYPE(2),
++    .LENGTH(4)
++)
++tx_far_pipe (
++    .clk(clk),
++    .rst(rst),
++    .s_axis(mac_tx_int),
++    .m_axis(mac_tx_far)
++);
++
++taxi_axis_pipeline_register #(
++    .REG_TYPE(2),
++    .LENGTH(4)
++)
++tx_cpl_far_pipe (
++    .clk(clk),
++    .rst(rst),
++    .s_axis(mac_tx_cpl_far),
++    .m_axis(mac_tx_cpl_int)
++);
++
+ cndm_micro_tx #(
+     .WQN_W(WQN_W),
+ 
+@@ -691,7 +721,7 @@ taxi_axis_if #(
+     .DATA_W(mac_axis_rx.DATA_W*2),
+     .USER_EN(1),
+     .USER_W(mac_axis_rx.USER_W)
+-) mac_rx_int();
++) mac_rx_int(), mac_rx_far();
+ 
+ taxi_axis_async_fifo_adapter #(
+     .DEPTH(32768),
+@@ -715,8 +745,8 @@ rx_fifo (
+      * AXI4-Stream output (source)
+      */
+     .m_clk(clk),
+-    .m_rst(rst),
+-    .m_axis(mac_rx_int),
++    .m_rst(far_rst_reg[3]),
++    .m_axis(mac_rx_far),
+ 
+     /*
+      * Pause
+@@ -741,6 +771,17 @@ rx_fifo (
+     .m_status_good_frame()
+ );
+ 
++taxi_axis_pipeline_register #(
++    .REG_TYPE(2),
++    .LENGTH(4)
++)
++rx_far_pipe (
++    .clk(clk),
++    .rst(rst),
++    .s_axis(mac_rx_far),
++    .m_axis(mac_rx_int)
++);
++
+ cndm_micro_rx #(
+     .WQN_W(WQN_W),
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gt.sv b/src/eth/rtl/us/taxi_eth_phy_10g_us_gt.sv
+index c0e7506..82ee217 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gt.sv
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gt.sv
+@@ -687,6 +687,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -805,6 +806,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -923,6 +925,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1041,6 +1044,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1139,6 +1143,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTY") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1248,6 +1253,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTH") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gt_ll.sv b/src/eth/rtl/us/taxi_eth_phy_10g_us_gt_ll.sv
+index 5577019..24fd446 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gt_ll.sv
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gt_ll.sv
+@@ -792,6 +792,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -918,6 +919,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1044,6 +1046,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1170,6 +1173,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1276,6 +1280,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTY") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1393,6 +1398,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTH") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_156.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_156.tcl
+index 1dfbd2b..a63c170 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_156.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_156.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_161.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_161.tcl
+index af1fe6a..38264f9 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_161.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_161.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_322.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_322.tcl
+index 1671f67..711c31b 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_322.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gth_322.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_156.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_156.tcl
+index 3eaa406..8aa2dec 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_156.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_156.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_161.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_161.tcl
+index 8aa7223..a86c72e 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_161.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_161.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_322.tcl b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_322.tcl
+index b00ba3c..22c1ccc 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_322.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_10g_us_gty_322.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gt.sv b/src/eth/rtl/us/taxi_eth_phy_25g_us_gt.sv
+index 3ffd621..bb4a4d7 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gt.sv
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gt.sv
+@@ -687,6 +687,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -805,6 +806,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -923,6 +925,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1041,6 +1044,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1139,6 +1143,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTY") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1248,6 +1253,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTH") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gt_ll.sv b/src/eth/rtl/us/taxi_eth_phy_25g_us_gt_ll.sv
+index 9ac2cf1..ad18867 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gt_ll.sv
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gt_ll.sv
+@@ -868,6 +868,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -994,6 +995,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1120,6 +1122,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTY" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1246,6 +1249,7 @@ end else if (HAS_COMMON && GT_TYPE == "GTH" && !GT_USP) begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1352,6 +1356,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTY") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+@@ -1469,6 +1474,7 @@ end else if (!HAS_COMMON && GT_TYPE == "GTH") begin : xcvr
+         .rxlpmen_in(gt_rx_lpm_en),
+ 
+         .rxpolarity_in(ctrl_rxpolarity),
++        .loopback_in(ctrl_loopback),
+ 
+         .rxgearboxslip_in(gt_rxgearboxslip),
+         .gtwiz_userdata_rx_out(gt_rxdata),
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_156.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_156.tcl
+index c15e605..cf06b98 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_156.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_156.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_161.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_161.tcl
+index b974b8a..8628095 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_161.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_161.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_322.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_322.tcl
+index d5306f0..77b2510 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_322.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gth_10g_322.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_156.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_156.tcl
+index ffad8a0..37285dd 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_156.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_156.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_161.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_161.tcl
+index b1371e6..96a4cea 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_161.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_161.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_322.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_322.tcl
+index 38cc4df..e8c8537 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_322.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_10g_322.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_156.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_156.tcl
+index aafd1ac..911e95f 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_156.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_156.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_161.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_161.tcl
+index 6d3c353..d389bbc 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_161.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_161.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
+diff --git a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_322.tcl b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_322.tcl
+index 6318786..f270e49 100644
+--- a/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_322.tcl
++++ b/src/eth/rtl/us/taxi_eth_phy_25g_us_gty_25g_322.tcl
+@@ -52,6 +52,8 @@ lappend extra_ports txelecidle_in txinhibit_in txdiffctrl_in txmaincursor_in txp
+ lappend extra_ports rxcdrlock_out rxcdrhold_in rxcdrovrden_in
+ # channel EQ
+ lappend extra_ports rxlpmen_in
++# Loopback
++lappend extra_ports loopback_in
+ 
+ set config [dict create]
+ 
