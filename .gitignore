@@ -69,3 +69,8 @@ __pycache__/
 *~
 *.swp
 .DS_Store
+
+# Upstream projects that designs/*/setup.sh fetches
+third_party/Coyote/
+third_party/corundum/
+designs/09_corundum/host/frames
