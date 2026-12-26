@@ -31,7 +31,8 @@ XDMA=${XDMA_SRC:-$REPO/third_party/dma_ip_drivers/XDMA/linux-kernel}
 GPIO_OFF=0x30000
 BRAM_SIZE=$((64*1024))
 
-find_dev() { lspci -d 10ee: -nn 2>/dev/null; }
+# Xilinx's own designs, and Corundum's network card (designs/09_corundum)
+find_dev() { lspci -d 10ee: -nn 2>/dev/null; lspci -d 1234:1001 -nn 2>/dev/null; }
 
 do_rescan() {
     echo "== before =="; find_dev || echo "  (no Xilinx device)"
@@ -79,11 +80,13 @@ do_detach() {
     # design. Doing that underneath a loaded driver leaves the kernel holding mappings
     # to a device that no longer answers, which shows up later as an MCE or a hang
     # rather than as anything pointing at the real cause. Removing it first is cheap.
-    if [ -d /sys/module/xdma ]; then
-        echo "== unloading xdma =="
-        sudo rmmod xdma
-    fi
-    for slot in $(lspci -d 10ee: -D | cut -d' ' -f1); do
+    for driver in xdma coyote_driver mqnic; do
+        if [ -d "/sys/module/$driver" ]; then
+            echo "== unloading $driver =="
+            sudo rmmod "$driver"
+        fi
+    done
+    for slot in $( (lspci -d 10ee: -D; lspci -d 1234:1001 -D) | cut -d' ' -f1); do
         echo "== removing $slot =="
         echo 1 | sudo tee "/sys/bus/pci/devices/$slot/remove" >/dev/null
     done

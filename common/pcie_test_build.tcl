@@ -61,8 +61,12 @@ set_property -dict [list CONFIG.C_DEBUG_MODE {2}] [get_ips debug_bridge_xvc]
 
 if {$mode eq "ddr4"} {
     add_files -fileset constrs_1 $repo/xdc/ddr4_c1.xdc
+    # This crossbar has one target, but Vivado never builds fewer than two outputs: with NUM_MI {1} it adds a second one
+    # without telling, whose range is exactly address 0. A write there disappears and stops the DMA engine for good. So
+    # declare the second output, put it at the far end of the address space, and leave it unconnected.
     create_ip -name axi_crossbar -vendor xilinx.com -library ip -module_name axi_xbar_mm
-    set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1} \
+    set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {2} \
+        CONFIG.M01_A00_BASE_ADDR {0xFFFFFFFFFFFFF000} CONFIG.M01_A00_ADDR_WIDTH {12} \
         CONFIG.PROTOCOL {AXI4} CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} \
         CONFIG.ID_WIDTH {4} CONFIG.M00_A00_BASE_ADDR {0x0000000000000000} \
         CONFIG.M00_A00_ADDR_WIDTH {32}] [get_ips axi_xbar_mm]
@@ -100,6 +104,13 @@ set_property -dict [list \
     create_ip -name axis_data_fifo -vendor xilinx.com -library ip -module_name axis_data_fifo_0
     set_property -dict [list CONFIG.TDATA_NUM_BYTES {64} CONFIG.HAS_TKEEP {1} \
         CONFIG.HAS_TLAST {1} CONFIG.FIFO_DEPTH {1024} CONFIG.FIFO_MODE {1}] [get_ips axis_data_fifo_0]
+}
+if {[info exists ::env(DEBUG_ILA)] && $::env(DEBUG_ILA) eq "1"} {
+    set_property verilog_define DEBUG_ILA [current_fileset]
+    remove_files [get_files debug_bridge_xvc.xci]
+    create_ip -name ila -vendor xilinx.com -library ip -module_name ila_path
+    set_property -dict [list CONFIG.C_NUM_OF_PROBES {3} CONFIG.C_DATA_DEPTH {1024} CONFIG.C_INPUT_PIPE_STAGES {2} \
+        CONFIG.C_PROBE0_WIDTH {200} CONFIG.C_PROBE1_WIDTH {1} CONFIG.C_PROBE2_WIDTH {32}] [get_ips ila_path]
 }
 # MIG retains its supported OOC flow. Timing-sensitive PCIe fabric is in-context.
 foreach name {xdma_0 axi_xbar_mm axi_xbar_lite axi_clock_converter_0 axis_data_fifo_0 axi_gpio_led debug_bridge_xvc} {

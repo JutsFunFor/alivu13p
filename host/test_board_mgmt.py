@@ -40,9 +40,20 @@ def check_identity(regs) -> None:
     print(f"PASS identity: {value:#010x}", flush=True)
 
 
+def check_single_access(regs) -> None:
+    """One write32 must put one entry into a FIFO, not one per byte."""
+    spi = QuadSpi(regs, BOARD_MGMT["qspi"].base)
+    spi.reset()
+    entries = spi.queued_after_one_write()
+    if entries != 1:
+        raise AssertionError(f"one 32-bit register write reached the card as {entries} writes")
+    print("PASS access: one register write is one write on the bus", flush=True)
+
+
 def report_flash(regs) -> None:
     spi = QuadSpi(regs, BOARD_MGMT["qspi"].base)
     spi.reset()
+    spi.spare_clocks()
     manufacturer, memory_type, capacity = spi.jedec_id()
     raw = (manufacturer, memory_type, capacity)
     if raw in {(0x00, 0x00, 0x00), (0xFF, 0xFF, 0xFF)}:
@@ -94,6 +105,7 @@ def main() -> int:
     args = parser.parse_args()
     with AxiLite() as regs:
         check_identity(regs)
+        check_single_access(regs)
         report_flash(regs)
 
         qsfp = BOARD_MGMT["qsfp"].base

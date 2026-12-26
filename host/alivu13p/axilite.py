@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import mmap
 import os
-import struct
+import sys
 
 
 class AxiLite:
@@ -19,6 +19,11 @@ class AxiLite:
     unaligned or wider access is split by the CPU into pieces that reach the fabric as
     separate transactions -- which for a register with side effects is a different
     operation from the one intended.
+
+    The same trap exists one level up. `struct.pack_into("<I", mmap, ...)` looks like one
+    32-bit store, but CPython clears the field and then stores it byte by byte: five PCIe
+    writes for one call, and four reads for `unpack_from`. A GPIO register hides that; a
+    FIFO gets five entries. A memoryview cast to "I" compiles to a single 32-bit access.
     """
 
     def __init__(self, path: str = "/dev/xdma0_user", size: int = 0x8_0000):
@@ -31,8 +36,12 @@ class AxiLite:
         except Exception:
             os.close(self._fd)
             raise
+        if sys.byteorder != "little":
+            raise RuntimeError("the BAR is little-endian and this host is not")
+        self._words = memoryview(self._map).cast("I")
 
     def close(self) -> None:
+        self._words.release()      # an exported buffer keeps the mapping from closing
         self._map.close()
         os.close(self._fd)
 
@@ -50,10 +59,10 @@ class AxiLite:
 
     def read32(self, addr: int) -> int:
         self._check(addr)
-        return struct.unpack_from("<I", self._map, addr)[0]
+        return self._words[addr >> 2]
 
     def write32(self, addr: int, value: int) -> None:
         self._check(addr)
         if not 0 <= value <= 0xFFFF_FFFF:
             raise ValueError(f"value 0x{value:X} does not fit in 32 bits")
-        struct.pack_into("<I", self._map, addr, value)
+        self._words[addr >> 2] = value

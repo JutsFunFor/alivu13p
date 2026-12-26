@@ -8,6 +8,7 @@ one handle then cannot interfere.
 
 from __future__ import annotations
 
+import mmap
 import os
 import time
 from dataclasses import dataclass
@@ -37,6 +38,10 @@ class Dma:
         except Exception:
             os.close(self._h2c)
             raise
+        # The engine splits a transfer where the PC's pages end. If the buffer is not aligned, those splits
+        # fall inside 64-byte words, and the card sees two partial writes instead of a whole one. So everything
+        # goes through a buffer that starts on a page.
+        self._aligned = mmap.mmap(-1, 4 << 20)
 
     def close(self) -> None:
         os.close(self._h2c)
@@ -50,11 +55,14 @@ class Dma:
 
     def write(self, addr: int, data: bytes) -> Transfer:
         start = time.perf_counter()
-        written = 0
+        written, data = 0, memoryview(data).cast("B")
         while written < len(data):
+            size = min(len(data) - written, len(self._aligned))
+            self._aligned[:size] = data[written:written + size]
             # A short write is normal for large transfers rather than an error, so the
             # loop is required for correctness and not just for robustness.
-            n = os.pwrite(self._h2c, data[written:], addr + written)
+            with memoryview(self._aligned) as whole, whole[:size] as part:
+                n = os.pwrite(self._h2c, part, addr + written)
             if n <= 0:
                 raise OSError(f"write to 0x{addr + written:X} returned {n}")
             written += n

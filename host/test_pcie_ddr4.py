@@ -30,6 +30,19 @@ def payload(address, size):
     return random.Random(address ^ 0xA11D_D4A4).randbytes(size)
 
 
+def initialise(dma):
+    """Write all 4 GiB once, in whole 64-byte words, so that every word has valid check bits.
+
+    After power-on they are random. A partial write makes the controller read the word first, and then it
+    rightly reports an uncorrectable error.
+    """
+    zeros = bytes(BLOCK)
+    started = time.monotonic()
+    for address in range(0, SIZE, BLOCK):
+        dma.write(address, zeros)
+    print(f'PASS: 4 GiB initialised in {time.monotonic() - started:.1f} s', flush=True)
+
+
 def verify(dma, address, expected):
     actual, _ = dma.read(address, len(expected))
     if actual != expected:
@@ -52,6 +65,8 @@ def main():
             if time.monotonic() > deadline:
                 raise TimeoutError('DDR4 calibration did not complete')
             time.sleep(0.1)
+        check_status(regs)
+        initialise(dma)
         check_status(regs)
         # Probe all high address bits and the very end of the aperture.
         addresses = sorted({0, SIZE - 4096} | {1 << bit for bit in range(12, 32)})

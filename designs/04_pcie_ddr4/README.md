@@ -43,12 +43,14 @@ when setup or hold timing fails.
 
 ## Hardware test
 
-> **Known defect (hardware run 2026-11-06):** transfers touching DDR `0x0-0x3F`
-> hang the DMA engine and the ECC-event bit latches; see `STATUS.md`. DMA from
-> `0x40` upward round-trips correctly. `test_pcie_ddr4.py` hangs on its first
-> write until this is fixed. Recover a hung engine by reprogramming, not by
-> repeated PCIe bus resets.
+**Fill the memory once before you use it.** With ECC, every 64-byte word needs valid check bits, and after power-on
+they are random. Reading a word that was never written stops the DMA engine with an error, and writing a part of one sets
+the ECC bit in the status register. The DMA engine also makes partial writes when the buffer is not aligned in the PC's
+memory. `alivu13p.Dma` therefore copies through an aligned one, and
+`test_pcie_ddr4.py` starts by writing all 4 GiB.
 
+Until 2026-12-26 a transfer to address 0 stopped the engine. Vivado had added a second, unconnected output to the
+address decoder, and it took exactly that address. See the note in `common/pcie_test_build.tcl`.
 
 Swapping the bitstream underneath a live PCIe endpoint is the part that
 bites. The host must let go of the device *before* it stops existing:

@@ -63,8 +63,12 @@ set_property -dict [list \
 # ------------------------------------------------------------------- DMA target
 # Same address, width and depth as designs/01_golden_pcie, so the host's DMA tests run
 # against this bitstream without being told which design is loaded.
+# This crossbar has one target, but Vivado never builds fewer than two outputs: with NUM_MI {1} it adds a second one
+# without telling, whose range is exactly address 0. A write there disappears and stops the DMA engine for good. So
+# declare the second output, put it at the far end of the address space, and leave it unconnected.
 create_ip -name axi_crossbar -vendor xilinx.com -library ip -module_name axi_xbar_mm
-set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1} \
+set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {2} \
+    CONFIG.M01_A00_BASE_ADDR {0xFFFFFFFFFFFFF000} CONFIG.M01_A00_ADDR_WIDTH {12} \
     CONFIG.PROTOCOL {AXI4} CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} \
     CONFIG.ID_WIDTH {4} CONFIG.M00_A00_BASE_ADDR {0x00000000c0000000} \
     CONFIG.M00_A00_ADDR_WIDTH {16}] [get_ips axi_xbar_mm]

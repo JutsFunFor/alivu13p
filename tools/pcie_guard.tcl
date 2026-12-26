@@ -2,7 +2,8 @@
 #
 # Reconfiguring a card whose PCIe endpoint still has a kernel driver bound pulls the device
 # out from under a mapped BAR: the next access ends in a machine check that can take the
-# host down, not in an error message. So refuse while any Xilinx endpoint has a driver.
+# host down, not in an error message. So refuse while any endpoint that this repository's
+# designs can present has a driver: Xilinx (10ee), or Corundum's network card (1234:1001).
 #
 # The check reads this machine's sysfs. If the card sits in another machine (a remote
 # hw_server), check there, then set ALIVU13P_SKIP_PCIE_GUARD=1.
@@ -16,7 +17,9 @@ proc pcie_bound_endpoints {} {
         if {[catch {set f [open [file join $dev vendor]]}]} { continue }
         set vendor [string trim [read $f]]
         close $f
-        if {$vendor ne "0x10ee"} { continue }
+        set device ""
+        if {![catch {set f [open [file join $dev device]]}]} { set device [string trim [read $f]]; close $f }
+        if {$vendor ne "0x10ee" && "$vendor:$device" ne "0x1234:0x1001"} { continue }
         set link [file join $dev driver]
         if {![catch {file readlink $link} driver]} {
             lappend bound "[file tail $dev] ([file tail $driver])"
@@ -31,7 +34,7 @@ proc require_pcie_detached {} {
     if {[llength $bound] == 0} { return }
     puts "REFUSED: a kernel driver is still bound to [join $bound {, }]."
     puts "Reconfiguring the FPGA now can crash this machine. Stop whatever uses the card,"
-    puts "unload the driver (sudo rmmod coyote_driver, or xdma), remove the endpoint"
+    puts "unload the driver (sudo rmmod coyote_driver, xdma or mqnic), remove the endpoint"
     puts "(echo 1 | sudo tee /sys/bus/pci/devices/<address>/remove) and run this again."
     exit 3
 }

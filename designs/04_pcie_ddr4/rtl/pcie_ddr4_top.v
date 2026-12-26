@@ -329,15 +329,15 @@ module pcie_ddr4_top (
         .m_axi_awregion(),
         .m_axi_awqos   (),
         .m_axi_awvalid (xm_awvalid),
-        .m_axi_awready (xm_awready),
+        .m_axi_awready ({1'b0, xm_awready}),
         .m_axi_wdata   (xm_wdata),
         .m_axi_wstrb   (xm_wstrb),
         .m_axi_wlast   (xm_wlast),
         .m_axi_wvalid  (xm_wvalid),
-        .m_axi_wready  (xm_wready),
-        .m_axi_bid     (xm_bid),
-        .m_axi_bresp   (xm_bresp),
-        .m_axi_bvalid  (xm_bvalid),
+        .m_axi_wready  ({1'b0, xm_wready}),
+        .m_axi_bid     ({4'b0, xm_bid}),
+        .m_axi_bresp   ({2'b0, xm_bresp}),
+        .m_axi_bvalid  ({1'b0, xm_bvalid}),
         .m_axi_bready  (xm_bready),
         .m_axi_arid    (xm_arid),
         .m_axi_araddr  (xm_araddr),
@@ -350,12 +350,12 @@ module pcie_ddr4_top (
         .m_axi_arregion(),
         .m_axi_arqos   (),
         .m_axi_arvalid (xm_arvalid),
-        .m_axi_arready (xm_arready),
-        .m_axi_rid     (xm_rid),
-        .m_axi_rdata   (xm_rdata),
-        .m_axi_rresp   (xm_rresp),
-        .m_axi_rlast   (xm_rlast),
-        .m_axi_rvalid  (xm_rvalid),
+        .m_axi_arready ({1'b0, xm_arready}),
+        .m_axi_rid     ({4'b0, xm_rid}),
+        .m_axi_rdata   ({512'b0, xm_rdata}),
+        .m_axi_rresp   ({2'b0, xm_rresp}),
+        .m_axi_rlast   ({1'b0, xm_rlast}),
+        .m_axi_rvalid  ({1'b0, xm_rvalid}),
         .m_axi_rready  (xm_rready)
     );
 
@@ -516,6 +516,19 @@ module pcie_ddr4_top (
         .c0_ddr4_s_axi_ctrl_bresp(ctrl_bresp),
         .c0_ddr4_s_axi_ctrl_rready(1'b1)
     );
+`ifdef DEBUG_ILA
+    // Both ends of the DMA path to memory. Build with DEBUG_ILA=1 ./compile.sh.
+    wire [199:0] trace_mm = {
+        mm_awaddr[39:0], mm_awlen, mm_awid, mm_awvalid, mm_awready, mm_wvalid, mm_wready, mm_wlast, mm_wstrb[63:56], mm_wstrb[7:0],
+        mm_bvalid, mm_bready, mm_bresp, mm_bid, mm_araddr[39:0], mm_arlen, mm_arid, mm_arvalid, mm_arready,
+        mm_rvalid, mm_rready, mm_rlast, mm_rresp, mm_rid, s_reset, 48'd0};
+    wire [199:0] trace_dd = {
+        dd_awaddr[39:0], dd_awlen, dd_awid, dd_awvalid, dd_awready, dd_wvalid, dd_wready, dd_wlast, dd_wstrb[63:56], dd_wstrb[7:0],
+        dd_bvalid, dd_bready, dd_bresp, dd_bid, dd_araddr[39:0], dd_arlen, dd_arid, dd_arvalid, dd_arready,
+        dd_rvalid, dd_rready, dd_rlast, dd_rresp, dd_rid, m_reset, ecc_irq, 47'd0};
+    ila_path u_ila_mm (.clk(axi_aclk), .probe0(trace_mm), .probe1(mm_awvalid), .probe2(mm_awaddr[31:0]));
+    ila_path u_ila_dd (.clk(ui_clk), .probe0(trace_dd), .probe1(dd_awvalid), .probe2(dd_awaddr[31:0]));
+`endif
     // --------------------------------------------------------- register crossbar
     wire [63:0] xl_awaddr, xl_araddr, xl_wdata, xl_rdata;
     wire [5:0]  xl_awprot, xl_arprot;
@@ -600,6 +613,17 @@ module pcie_ddr4_top (
     // ------------------------------------------------------------- XVC over PCIe
     // Turns the PCIe link into a JTAG cable. With this, xvc_pcie plus Hardware Manager
     // reaches the device with no physical cable attached.
+`ifdef DEBUG_ILA
+    // The bridge takes the debug hub off the JTAG cable, so a build with an analyser goes without it.
+    assign xl_awready[1] = 0;
+    assign xl_wready[1] = 0;
+    assign xl_bresp[2 +: 2] = 0;
+    assign xl_bvalid[1] = 0;
+    assign xl_arready[1] = 0;
+    assign xl_rdata[32 +: 32] = 0;
+    assign xl_rresp[2 +: 2] = 0;
+    assign xl_rvalid[1] = 0;
+`else
     debug_bridge_xvc u_xvc (
         .s_axi_aclk    (axi_aclk),
         .s_axi_aresetn (axi_aresetn),
@@ -623,6 +647,7 @@ module pcie_ddr4_top (
         .S_AXI_rvalid  (xl_rvalid[1]),
         .S_AXI_rready  (xl_rready[1])
     );
+`endif
 
 endmodule
 

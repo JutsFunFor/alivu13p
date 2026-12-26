@@ -81,7 +81,25 @@ class QuadSpi:
                     | CR_MASTER | CR_SPE)
         self._write(SPISSR, 0xFFFF_FFFF)   # nothing selected
 
-    def transfer(self, out: bytes, timeout: float = 1.0) -> bytes:
+    def queued_after_one_write(self) -> int:
+        """How many FIFO entries a single register write makes. Nothing reaches the flash:
+        the transfer is inhibited and no slave is selected."""
+        self._write(SPIDTR, 0)
+        status = self._read(SPISR)
+        entries = 0 if status & SR_TX_EMPTY else self._read(TX_OCY) + 1   # the register holds occupancy - 1
+        self.reset()
+        return entries
+
+    def spare_clocks(self) -> None:
+        """Eight clocks with nothing selected, to be sent before the first command.
+
+        STARTUPE3 swallows the first three clocks after configuration. Without this the
+        first command after loading a bitstream reaches the flash garbled, and the flash
+        looks absent.
+        """
+        self.transfer(b"\xFF", select=False)
+
+    def transfer(self, out: bytes, timeout: float = 1.0, select: bool = True) -> bytes:
         """Clock len(out) bytes out and return the len(out) bytes clocked in.
 
         SPI is inherently full duplex: a read is a write of don't-care bytes, and the
@@ -92,7 +110,7 @@ class QuadSpi:
             raise ValueError(f"{len(out)} bytes does not fit the 16-deep FIFO")
         self._write(SPICR, CR_INHIBIT | CR_MANUAL_SS | CR_RX_RESET | CR_TX_RESET
                     | CR_MASTER | CR_SPE)
-        self._write(SPISSR, 0xFFFF_FFFE)   # select slave 0
+        self._write(SPISSR, 0xFFFF_FFFE if select else 0xFFFF_FFFF)   # slave 0, or none
         for byte in out:
             self._write(SPIDTR, byte)
         # Releasing the inhibit is what starts the clock.
@@ -129,9 +147,13 @@ def describe_flash(manufacturer: int, memory_type: int, capacity: int) -> str:
     """A human-readable line for a JEDEC ID triple.
 
     Capacity is log2 of the size in bytes for nearly every vendor, so 0x18 is 16 MiB.
-    That convention is not universal, which is why the raw bytes are printed too.
+    That convention is not universal, which is why the raw bytes are printed too. Micron
+    leaves it above 32 MiB: 0x20, 0x21 and 0x22 are 64, 128 and 256 MiB.
     """
     name = MANUFACTURERS.get(manufacturer, f"unknown manufacturer {manufacturer:#04x}")
-    size = f", {1 << (capacity - 20)} MiB" if 20 <= capacity <= 32 else ""
+    if manufacturer == 0x20 and 0x20 <= capacity <= 0x22:
+        size = f", {64 << (capacity - 0x20)} MiB"
+    else:
+        size = f", {1 << (capacity - 20)} MiB" if 20 <= capacity < 32 else ""
     return (f"{name}, type {memory_type:#04x}, capacity {capacity:#04x}{size} "
             f"(raw {manufacturer:02X} {memory_type:02X} {capacity:02X})")

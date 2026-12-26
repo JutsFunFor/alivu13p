@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -128,7 +129,16 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def collect(allow_stale: bool) -> list[dict]:
+def card_test(digest: str) -> str:
+    """Date on which tools/hw_regress.py saw exactly this file pass on the card, or ""."""
+    passed = [record["started"][:10]
+              for path in sorted((REPO / "output_regress").glob("*.json"))
+              for record in json.loads(path.read_text())["records"]
+              if record.get("sha256") == digest and record["result"] == "PASS"]
+    return passed[-1] if passed else ""
+
+
+def collect(allow_stale: bool, allow_untested: bool = False) -> list[dict]:
     found = []
     for design_dir in sorted(REPO.glob("designs/*")):
         if not design_dir.is_dir():
@@ -162,7 +172,12 @@ def collect(allow_stale: bool) -> list[dict]:
             "wns": timing(design_dir)[0],
             "whs": timing(design_dir)[1],
             "stale": stale,
+            "tested": card_test(sha256(bit)),
         }
+        if not entry["tested"] and not allow_untested:
+            raise SystemExit(
+                f"{bit.relative_to(REPO)} has not passed on the card. Run tools/hw_regress.py "
+                f"on this very file, or pass --allow-untested to publish it marked as untested.")
         found.append(entry)
     return found
 
@@ -177,15 +192,15 @@ def notes(entries: list[dict], tag: str, commit: str) -> str:
         "build time are read out of the `.bit` header, and the timing numbers come from",
         f"that build's report. Part is `{PART}` for all of them.",
         "",
-        "| Design | Top module | Built | WNS (ns) | WHS (ns) | Size |",
-        "|---|---|---|---:|---:|---:|",
+        "| Design | Passed on the card | Top module | Built | WNS (ns) | WHS (ns) | Size |",
+        "|---|---|---|---|---:|---:|---:|",
     ]
     for entry in entries:
         header = entry["header"]
         top = header.get("design", "").split(";")[0]
         size = f"{entry['bit'].stat().st_size / 1e6:.1f} MB"
         mark = " ⚠" if entry["stale"] else ""
-        lines.append(f"| `{entry['design']}`{mark} | `{top}` | {header.get('date')} "
+        lines.append(f"| `{entry['design']}`{mark} | {entry['tested'] or 'not tested'} | `{top}` | {header.get('date')} "
                      f"{header.get('time')} | {entry['wns']} | {entry['whs']} | {size} |")
     stale = [e for e in entries if e["stale"]]
     if stale:
@@ -202,10 +217,10 @@ def notes(entries: list[dict], tag: str, commit: str) -> str:
                       + ". Build one with its own `compile.sh`."]
     lines += [
         "",
-        "**Building clean is not the same as working.** Every design here implements with "
-        "timing met, but only some have been run on the board. "
-        "[STATUS.md](https://github.com/JutsFunFor/alivu13p/blob/main/STATUS.md) is the "
-        "one place that says which, and what the evidence was.",
+        "**Building clean is not the same as working.** The second column is the day on which "
+        "`tools/hw_regress.py` loaded exactly this file (by its SHA-256) and its test passed. "
+        "[STATUS.md](https://github.com/JutsFunFor/alivu13p/blob/main/STATUS.md) says what "
+        "each test covers, and what it does not.",
         "",
         "## Programming one",
         "",
@@ -218,8 +233,9 @@ def notes(entries: list[dict], tag: str, commit: str) -> str:
         "automatically. Without it Hardware Manager can see that a design has debug cores",
         "but cannot name them, which looks like the cores were never built.",
         "",
-        "Configuring over JTAG after the host has booted does not make the card appear on",
-        "PCIe -- the bus is enumerated once, at boot. See `docs/pcie-bringup.md`.",
+        "If the card is on PCIe already, run `host/pcie_bringup.sh detach` first: loading a",
+        "design under a live driver can crash the PC. Afterwards `host/pcie_bringup.sh attach`",
+        "finds the card again. See `docs/pcie-bringup.md`.",
         "",
         "Verify what you downloaded:",
         "",
@@ -238,6 +254,8 @@ def main() -> int:
     parser.add_argument("--title", help="release title; defaults to the tag")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the notes and the asset list, publish nothing")
+    parser.add_argument("--allow-untested", action="store_true",
+                        help="publish bitstreams that never passed on the card, marked as such")
     parser.add_argument("--allow-stale", action="store_true",
                         help="publish bitstreams older than their sources")
     parser.add_argument("--draft", action="store_true", help="create the release as a draft")
@@ -248,7 +266,7 @@ def main() -> int:
               "describe what these bitstreams were built from", file=sys.stderr)
     commit = run("git", "rev-parse", "--short", "HEAD")
 
-    entries = collect(args.allow_stale)
+    entries = collect(args.allow_stale, args.allow_untested)
     if not entries:
         raise SystemExit("no bitstreams found -- build a design first")
 
