@@ -1,6 +1,6 @@
 diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile
 new file mode 100644
-index 0000000..2be6177
+index 0000000..9bbd60b
 --- /dev/null
 +++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P/Makefile
 @@ -0,0 +1,58 @@
@@ -38,7 +38,7 @@ index 0000000..2be6177
 +SYN_FILES += $(TAXI_SRC_DIR)/pyrite/rtl/pyrite_pcie_us_vpd_qspi.f
 +
 +# XDC files
-+# Pins: copies of this board's xdc/, made by designs/12_taxi/setup.sh
++# Pins: copies of this board's xdc/, made by designs/10_taxi/setup.sh
 +XDC_FILES += ../syn/ALIVU13P/pcie.xdc
 +XDC_FILES += ../syn/ALIVU13P/qsfp_gty.xdc
 +XDC_FILES += ../syn/ALIVU13P/qsfp_sideband.xdc
@@ -222,7 +222,7 @@ index 0000000..82138e1
 +set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
 diff --git a/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile
 new file mode 100644
-index 0000000..0d33192
+index 0000000..7a112f1
 --- /dev/null
 +++ b/src/cndm/board/Alveo/fpga/fpga_ALIVU13P_10g/Makefile
 @@ -0,0 +1,58 @@
@@ -260,7 +260,7 @@ index 0000000..0d33192
 +SYN_FILES += $(TAXI_SRC_DIR)/pyrite/rtl/pyrite_pcie_us_vpd_qspi.f
 +
 +# XDC files
-+# Pins: copies of this board's xdc/, made by designs/12_taxi/setup.sh
++# Pins: copies of this board's xdc/, made by designs/10_taxi/setup.sh
 +XDC_FILES += ../syn/ALIVU13P/pcie.xdc
 +XDC_FILES += ../syn/ALIVU13P/qsfp_gty.xdc
 +XDC_FILES += ../syn/ALIVU13P/qsfp_sideband.xdc

@@ -31,7 +31,7 @@ XDMA=${XDMA_SRC:-$REPO/third_party/dma_ip_drivers/XDMA/linux-kernel}
 GPIO_OFF=0x30000
 BRAM_SIZE=$((64*1024))
 
-# Xilinx's own designs, and the network cards of designs/09_corundum and 12_taxi
+# Xilinx's own designs, and the network cards of designs/09_corundum and 10_taxi
 find_dev() { local id; for id in 10ee: 1234:1001 1234:c001; do lspci -D -d "$id" -nn 2>/dev/null; done; }
 
 do_rescan() {

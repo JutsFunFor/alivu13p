@@ -1,4 +1,4 @@
-# 12: Eight 25G network ports from one card, with the next Corundum
+# 10: Eight 25G network ports from one card, with the next Corundum
 
 [taxi](https://github.com/fpganinja/taxi) is where the author of Corundum builds its next version. This directory ports
 its network card to the ALIVU13P: each lane of both QSFP28 cages becomes a 25 Gb/s Ethernet port of its own, so Linux

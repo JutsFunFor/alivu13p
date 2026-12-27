@@ -148,4 +148,4 @@ enumerates and its registers work, so it looks like a driver fault: no interrupt
 
 Vivado 2025.2 starts with straddling on for replies (RC), and turns it on for requests (RQ) when `pcie_blk_locn` moves
 the block to this card's position, without a message. If your DMA engine does not support it, switch all four channels
-off **after** every other setting, and read them back, as [`designs/12_taxi`](../designs/12_taxi) does in its `config.tcl`.
+off **after** every other setting, and read them back, as [`designs/10_taxi`](../designs/10_taxi) does in its `config.tcl`.

@@ -14,7 +14,7 @@ if git rev-parse -q --verify alivu13p >/dev/null; then
     git switch -q alivu13p
 else
     git switch -q -c alivu13p "$COMMIT"
-    git apply --index "$REPO/designs/12_taxi/patches/taxi-cc70b27-alivu13p.patch"
+    git apply --index "$REPO/designs/10_taxi/patches/taxi-cc70b27-alivu13p.patch"
 fi
 BOARD=$SRC/src/cndm/board/Alveo/fpga
 cp "$REPO"/xdc/{pcie,qsfp_gty,qsfp_sideband,led,bitstream}.xdc "$BOARD/syn/ALIVU13P/"
